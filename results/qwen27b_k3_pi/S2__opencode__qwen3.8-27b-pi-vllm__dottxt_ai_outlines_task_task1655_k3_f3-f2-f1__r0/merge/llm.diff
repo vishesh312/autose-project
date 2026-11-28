@@ -1,0 +1,32 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..76cbaf9 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -45,13 +45,27 @@ datetime = Regex(rf"({date.pattern})(\s)({time.pattern})")
+ # Basic regex types
+ digit = Regex(r"\d")
+ char = Regex(r"\w")
++binary_str = Regex(r"0b[01]+")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
++hex_str = Regex(r"(?:0x)?[0-9a-fA-F]+")
++uuid4 = Regex(
++    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89abAB][0-9a-f]{3}-[0-9a-f]{12}"
++)
++ipv4 = Regex(
++    r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\."
++    r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\."
++    r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\."
++    r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
++)
+ 
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+ paragraph = Regex(rf"{sentence.pattern}(?:\s+{sentence.pattern})*\n+")
+ 
++# System-specific types
++octal_str = Regex(r"0o[0-7]+")
++
+ 
+ # The following regex is FRC 5322 compliant and was found at:
+ # https://emailregex.com/
