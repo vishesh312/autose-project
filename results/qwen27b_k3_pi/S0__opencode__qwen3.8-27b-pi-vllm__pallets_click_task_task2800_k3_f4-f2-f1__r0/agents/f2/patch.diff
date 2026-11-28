@@ -1,0 +1,95 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..6d99f22 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -280,6 +280,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +428,13 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        #: An optional callback invoked with this context as its
++        #: argument when the context is closed, for custom cleanup,
++        #: logging, or metrics collection.
++        #:
++        #: .. versionadded:: 8.2
++        self.on_exit: t.Callable[[Context], t.Any] | None = on_exit
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -603,10 +611,19 @@ class Context:
+         return self._exit_stack.callback(f)
+ 
+     def close(self) -> None:
+-        """Invoke all close callbacks registered with
+-        :meth:`call_on_close`, and exit all context managers entered
+-        with :meth:`with_resource`.
++        """Invoke the ``on_exit`` callback, invoke all close callbacks
++        registered with :meth:`call_on_close`, and exit all context
++        managers entered with :meth:`with_resource`.
++
++        Exceptions raised by the ``on_exit`` callback are ignored so
++        that they don't interfere with normal context cleanup.
+         """
++        if self.on_exit is not None:
++            try:
++                self.on_exit(self)
++            except Exception:
++                pass
++
+         self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+@@ -1123,6 +1140,7 @@ class Command:
+         info_name: str | None,
+         args: list[str],
+         parent: Context | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+         **extra: t.Any,
+     ) -> Context:
+         """This function when given an info name and arguments will kick
+@@ -1139,9 +1157,15 @@ class Command:
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
++        :param on_exit: an optional callback invoked with the context as
++                        its argument when the context is closed, for
++                        custom cleanup, logging, or metrics collection.
+         :param extra: extra keyword arguments forwarded to the context
+                       constructor.
+ 
++        .. versionchanged:: 8.2
++            Added the ``on_exit`` parameter.
++
+         .. versionchanged:: 8.0
+             Added the :attr:`context_class` attribute.
+         """
+@@ -1149,6 +1173,9 @@ class Command:
+             if key not in extra:
+                 extra[key] = value
+ 
++        if on_exit is not None:
++            extra["on_exit"] = on_exit
++
+         ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
+ 
+         with ctx.scope(cleanup=False):
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..b5698b8 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -544,6 +544,7 @@ def _resolve_context(
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
++    ctx_args.pop("on_exit", None)
+     ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+     args = ctx._protected_args + ctx.args
+ 
