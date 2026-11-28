@@ -1,0 +1,30 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..8c32a44 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -60,15 +60,24 @@ class Encoding:
+     # Encoding
+     # ====================
+ 
+-    def encode_ordinary(self, text: str) -> list[int]:
++    def encode_ordinary(
++        self, text: str, *, chunk_size: int | None = None
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens, ignoring special tokens.
+ 
+         This is equivalent to `encode(text, disallowed_special=())` (but slightly faster).
+ 
++        If `chunk_size` is specified, the input text is first split into consecutive chunks of at
++        most `chunk_size` characters each, and a list of token lists is returned, with one list
++        of tokens per chunk.
++
+         ```
+         >>> enc.encode_ordinary("hello world")
+         [31373, 995]
++        ```
+         """
++        if chunk_size is not None:
++            return [self.encode_ordinary(chunk) for chunk in _chunk_text(text, chunk_size)]
+         try:
+             return self._core_bpe.encode_ordinary(text)
+         except UnicodeEncodeError:

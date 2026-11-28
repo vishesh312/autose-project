@@ -1,0 +1,47 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..58ddc32 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,6 +82,7 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
++        max_tokens: int | None = None,
+     ) -> list[int]:
+         """Encodes a string into tokens.
+ 
+@@ -97,6 +98,10 @@ class Encoding:
+         - Setting `allowed_special` to "all" will cause this function to treat all text
+           corresponding to special tokens to be encoded as special tokens.
+ 
++        The `max_tokens` parameter sets an upper limit on the number of tokens produced.
++        If `None` (the default), no limit is applied. If the text would produce more
++        tokens than `max_tokens`, a ValueError is raised.
++
+         ```
+         >>> enc.encode("hello world")
+         [31373, 995]
+@@ -121,7 +126,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            result = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +135,13 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            result = self._core_bpe.encode(text, allowed_special)
++        if max_tokens is not None and len(result) > max_tokens:
++            raise ValueError(
++                f"Text would produce {len(result)} tokens, exceeding the "
++                f"max_tokens limit of {max_tokens}."
++            )
++        return result
+ 
+     def encode_to_numpy(
+         self,
