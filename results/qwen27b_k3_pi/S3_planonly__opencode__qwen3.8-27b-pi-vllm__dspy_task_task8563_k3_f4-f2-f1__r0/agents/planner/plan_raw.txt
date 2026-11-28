@@ -1,0 +1,18 @@
+All three tasks modify `dspy/adapters/types/tool.py`. Key facts: `ToolCalls` currently has **no** `validate_input` method (f1 must add it), `ToolCall` has only `name`/`args` (f4 adds `fingerprint`/`id`), and there's no `parse_python_calls` (f2 adds it). The `__init__.py` files only export `Tool`/`ToolCalls`, not module-level helpers — but f2's "public" `parse_python_calls` could plausibly be exported there, so I'll include it at low confidence.
+
+```json
+{
+  "tasks": [
+    {"id": "f4", "files": [
+      {"path": "dspy/adapters/types/tool.py", "functions": ["ToolCalls.ToolCall", "ToolCalls.ToolCall.__init__", "ToolCalls.from_dict_list", "_canonicalize_args"], "confidence": "high"}
+    ]},
+    {"id": "f2", "files": [
+      {"path": "dspy/adapters/types/tool.py", "functions": ["parse_python_calls", "ToolCalls.validate_input"], "confidence": "high"},
+      {"path": "dspy/adapters/types/__init__.py", "functions": [], "confidence": "low"}
+    ]},
+    {"id": "f1", "files": [
+      {"path": "dspy/adapters/types/tool.py", "functions": ["ToolCalls.validate_input"], "confidence": "high"}
+    ]}
+  ]
+}
+```
