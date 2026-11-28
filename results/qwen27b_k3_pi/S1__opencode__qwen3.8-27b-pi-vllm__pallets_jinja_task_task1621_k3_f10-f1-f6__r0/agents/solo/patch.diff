@@ -1,0 +1,342 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..563b9c2 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -1,6 +1,7 @@
+ """API and implementations for loading templates from different data
+ sources.
+ """
++import functools
+ import importlib.util
+ import os
+ import sys
+@@ -71,6 +72,75 @@ class BaseLoader:
+     #: .. versionadded:: 2.4
+     has_source_access = True
+ 
++    def __init__(
++        self,
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        #: maps alias names to the template names they resolve to.
++        self._aliases: t.Dict[str, str] = {}
++        #: optional callable rewriting a template path before resolution.
++        self.path_transform = path_transform
++
++    def __init_subclass__(cls, **kwargs: t.Any) -> None:
++        super().__init_subclass__(**kwargs)
++        original = cls.__dict__.get("get_source")
++        if original is None or original is BaseLoader.get_source:
++            return
++
++        @functools.wraps(original)
++        def get_source(
++            self, environment: "Environment", template: str
++        ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++            resolved, error_name = self._resolve_template_name(template)
++            try:
++                return original(self, environment, resolved)
++            except TemplateNotFound as e:
++                if e.name == error_name:
++                    raise
++                raise TemplateNotFound(error_name) from e
++
++        cls.get_source = get_source  # type: ignore
++
++    def add_alias(self, alias: str, target: str) -> None:
++        """Register `alias` as an alternate name for `target`.
++
++        The alias is resolved before the template is loaded.  Multiple
++        aliases can point to the same template, aliases are not
++        resolved recursively, and re-adding an alias overwrites the
++        previous target.
++        """
++        self._aliases[alias] = target
++
++    def remove_alias(self, alias: str) -> None:
++        """Remove a previously registered alias.  Removing a name that
++        is not an alias has no effect.
++        """
++        self._aliases.pop(alias, None)
++
++    def _resolve_template_name(self, template: str) -> t.Tuple[str, str]:
++        """Apply the path transform (if any) and alias resolution to
++        `template`.  Returns a tuple ``(resolved_name, error_name)``
++        where `resolved_name` is the name to actually look up and
++        `error_name` is the name to report in a `TemplateNotFound`
++        error if the lookup fails.
++        """
++        transform = getattr(self, "path_transform", None)
++        resolved = transform(template) if transform is not None else template
++        aliases = getattr(self, "_aliases", None)
++        if aliases is None:
++            aliases = {}
++        if resolved != template:
++            # transformed: report the original name unless an alias
++            # matched, in which case report the alias target.
++            if resolved in aliases:
++                target = aliases[resolved]
++                return target, target
++            return resolved, template
++        if template in aliases:
++            target = aliases[template]
++            return target, target
++        return template, template
++
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+@@ -95,7 +165,8 @@ class BaseLoader:
+             raise RuntimeError(
+                 f"{type(self).__name__} cannot provide access to the source"
+             )
+-        raise TemplateNotFound(template)
++        _, error_name = self._resolve_template_name(template)
++        raise TemplateNotFound(error_name)
+ 
+     def list_templates(self) -> t.List[str]:
+         """Iterates over all templates.  If the loader does not support that
+@@ -170,6 +241,13 @@ class FileSystemLoader(BaseLoader):
+     :param encoding: Use this encoding to read the text from template
+         files.
+     :param followlinks: Follow symbolic links in the path.
++    :param fallback_searchpath: A path, or list of paths, that are only
++        searched if the template was not found in the primary
++        ``searchpath`` directories.  Defaults to not searching any
++        fallback directories.
++    :param path_transform: An optional callable that receives the
++        template path and returns a transformed path that is used for
++        resolution.
+ 
+     .. versionchanged:: 2.8
+         Added the ``followlinks`` parameter.
+@@ -180,11 +258,26 @@ class FileSystemLoader(BaseLoader):
+         searchpath: t.Union[str, os.PathLike, t.Sequence[t.Union[str, os.PathLike]]],
+         encoding: str = "utf-8",
+         followlinks: bool = False,
++        fallback_searchpath: t.Optional[
++            t.Union[str, os.PathLike, t.Sequence[t.Union[str, os.PathLike]]]
++        ] = None,
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
++
+         if not isinstance(searchpath, abc.Iterable) or isinstance(searchpath, str):
+             searchpath = [searchpath]
+ 
+         self.searchpath = [os.fspath(p) for p in searchpath]
++
++        if fallback_searchpath is None:
++            fallback_searchpath = []
++        elif not isinstance(fallback_searchpath, abc.Iterable) or isinstance(
++            fallback_searchpath, str
++        ):
++            fallback_searchpath = [fallback_searchpath]
++
++        self.fallback_searchpath = [os.fspath(p) for p in fallback_searchpath]
+         self.encoding = encoding
+         self.followlinks = followlinks
+ 
+@@ -192,42 +285,44 @@ class FileSystemLoader(BaseLoader):
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
+         pieces = split_template_path(template)
+-        for searchpath in self.searchpath:
+-            filename = os.path.join(searchpath, *pieces)
+-            f = open_if_exists(filename)
+-            if f is None:
+-                continue
+-            try:
+-                contents = f.read().decode(self.encoding)
+-            finally:
+-                f.close()
++        for searchpath in (self.searchpath, self.fallback_searchpath):
++            for path in searchpath:
++                filename = os.path.join(path, *pieces)
++                f = open_if_exists(filename)
++                if f is None:
++                    continue
++                try:
++                    contents = f.read().decode(self.encoding)
++                finally:
++                    f.close()
+ 
+-            mtime = os.path.getmtime(filename)
++                mtime = os.path.getmtime(filename)
+ 
+-            def uptodate() -> bool:
+-                try:
+-                    return os.path.getmtime(filename) == mtime
+-                except OSError:
+-                    return False
++                def uptodate() -> bool:
++                    try:
++                        return os.path.getmtime(filename) == mtime
++                    except OSError:
++                        return False
+ 
+-            return contents, filename, uptodate
++                return contents, filename, uptodate
+         raise TemplateNotFound(template)
+ 
+     def list_templates(self) -> t.List[str]:
+         found = set()
+-        for searchpath in self.searchpath:
+-            walk_dir = os.walk(searchpath, followlinks=self.followlinks)
+-            for dirpath, _, filenames in walk_dir:
+-                for filename in filenames:
+-                    template = (
+-                        os.path.join(dirpath, filename)[len(searchpath) :]
+-                        .strip(os.path.sep)
+-                        .replace(os.path.sep, "/")
+-                    )
+-                    if template[:2] == "./":
+-                        template = template[2:]
+-                    if template not in found:
+-                        found.add(template)
++        for searchpath in (self.searchpath, self.fallback_searchpath):
++            for path in searchpath:
++                walk_dir = os.walk(path, followlinks=self.followlinks)
++                for dirpath, _, filenames in walk_dir:
++                    for filename in filenames:
++                        template = (
++                            os.path.join(dirpath, filename)[len(path) :]
++                            .strip(os.path.sep)
++                            .replace(os.path.sep, "/")
++                        )
++                        if template[:2] == "./":
++                            template = template[2:]
++                        if template not in found:
++                            found.add(template)
+         return sorted(found)
+ 
+ 
+@@ -269,7 +364,9 @@ class PackageLoader(BaseLoader):
+         package_name: str,
+         package_path: "str" = "templates",
+         encoding: str = "utf-8",
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         package_path = os.path.normpath(package_path).rstrip(os.path.sep)
+ 
+         # normpath preserves ".", which isn't valid in zip paths.
+@@ -401,7 +498,12 @@ class DictLoader(BaseLoader):
+     Because auto reloading is rarely useful this is disabled per default.
+     """
+ 
+-    def __init__(self, mapping: t.Mapping[str, str]) -> None:
++    def __init__(
++        self,
++        mapping: t.Mapping[str, str],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.mapping = mapping
+ 
+     def get_source(
+@@ -444,7 +546,9 @@ class FunctionLoader(BaseLoader):
+                 ]
+             ],
+         ],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.load_func = load_func
+ 
+     def get_source(
+@@ -477,8 +581,12 @@ class PrefixLoader(BaseLoader):
+     """
+ 
+     def __init__(
+-        self, mapping: t.Mapping[str, BaseLoader], delimiter: str = "/"
++        self,
++        mapping: t.Mapping[str, BaseLoader],
++        delimiter: str = "/",
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.mapping = mapping
+         self.delimiter = delimiter
+ 
+@@ -508,13 +616,14 @@ class PrefixLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
+-        loader, local_name = self.get_loader(name)
++        resolved, error_name = self._resolve_template_name(name)
+         try:
++            loader, local_name = self.get_loader(resolved)
++            # re-raise with the correct filename (the one that includes
++            # the prefix) if the lookup fails.
+             return loader.load(environment, local_name, globals)
+         except TemplateNotFound as e:
+-            # re-raise the exception with the correct filename here.
+-            # (the one that includes the prefix)
+-            raise TemplateNotFound(name) from e
++            raise TemplateNotFound(error_name) from e
+ 
+     def list_templates(self) -> t.List[str]:
+         result = []
+@@ -538,7 +647,12 @@ class ChoiceLoader(BaseLoader):
+     from a different location.
+     """
+ 
+-    def __init__(self, loaders: t.Sequence[BaseLoader]) -> None:
++    def __init__(
++        self,
++        loaders: t.Sequence[BaseLoader],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.loaders = loaders
+ 
+     def get_source(
+@@ -558,12 +672,13 @@ class ChoiceLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        resolved, error_name = self._resolve_template_name(name)
+         for loader in self.loaders:
+             try:
+-                return loader.load(environment, name, globals)
++                return loader.load(environment, resolved, globals)
+             except TemplateNotFound:
+                 pass
+-        raise TemplateNotFound(name)
++        raise TemplateNotFound(error_name)
+ 
+     def list_templates(self) -> t.List[str]:
+         found = set()
+@@ -592,8 +707,11 @@ class ModuleLoader(BaseLoader):
+     has_source_access = False
+ 
+     def __init__(
+-        self, path: t.Union[str, os.PathLike, t.Sequence[t.Union[str, os.PathLike]]]
++        self,
++        path: t.Union[str, os.PathLike, t.Sequence[t.Union[str, os.PathLike]]],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         package_name = f"_jinja2_module_templates_{id(self):x}"
+ 
+         # create a fake module that looks for the templates in the
+@@ -630,7 +748,8 @@ class ModuleLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
+-        key = self.get_template_key(name)
++        resolved, error_name = self._resolve_template_name(name)
++        key = self.get_template_key(resolved)
+         module = f"{self.package_name}.{key}"
+         mod = getattr(self.module, module, None)
+ 
+@@ -638,7 +757,7 @@ class ModuleLoader(BaseLoader):
+             try:
+                 mod = __import__(module, None, None, ["root"])
+             except ImportError as e:
+-                raise TemplateNotFound(name) from e
++                raise TemplateNotFound(error_name) from e
+ 
+             # remove the entry from sys.modules, we only want the attribute
+             # on the module object we have stored on the loader.
