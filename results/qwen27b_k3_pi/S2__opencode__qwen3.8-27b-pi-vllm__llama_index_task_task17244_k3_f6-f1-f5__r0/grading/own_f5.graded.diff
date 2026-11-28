@@ -1,0 +1,18 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..ad5cc20 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -83,6 +83,13 @@ class ImageBlock(BaseModel):
+ 
+         return self
+ 
++    def get_image_mimetype(self) -> str | None:
++        """Get the MIME type of the image, guessing it if not set."""
++        if not self.image_mimetype and self.image is not None:
++            guess = filetype.guess(base64.b64decode(self.image))
++            self.image_mimetype = guess.mime if guess else None
++        return self.image_mimetype
++
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+         """Resolve an image such that PIL can read it.
+ 
