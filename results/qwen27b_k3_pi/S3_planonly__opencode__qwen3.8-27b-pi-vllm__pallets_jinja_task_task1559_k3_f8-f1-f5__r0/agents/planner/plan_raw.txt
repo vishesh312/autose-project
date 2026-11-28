@@ -1,0 +1,56 @@
+All three tasks target `src/jinja2/ext.py`, which contains the `InternationalizationExtension` class, the `_make_new_*gettext` helper functions, the `GETTEXT_FUNCTIONS` tuple, and the module-level alias block. No other source files need changing.
+
+- **f1** (context for `{% trans %}`): modifies `parse()` to detect an optional context string token, and `_make_node()` to build `pgettext`/`npgettext` calls dynamically.
+- **f5** (variable validation): adds `_validate_trans_variables()` and `_validate_trans_expression()` methods to `InternationalizationExtension`, integrated into `parse()`.
+- **f8** (conditional `ctrans` tag): adds a new `ConditionalI18nExtension` class with `parse()`, `_parse_block()`, `_trim_whitespace()`, `_make_conditional_node()` plus the `conditional_i18n` module alias.
+
+```json
+{
+  "tasks": [
+    {
+      "id": "f8",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "ConditionalI18nExtension",
+            "ConditionalI18nExtension.parse",
+            "ConditionalI18nExtension._parse_block",
+            "ConditionalI18nExtension._trim_whitespace",
+            "ConditionalI18nExtension._make_conditional_node",
+            "conditional_i18n"
+          ],
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "id": "f1",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "InternationalizationExtension.parse",
+            "InternationalizationExtension._make_node"
+          ],
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "id": "f5",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "InternationalizationExtension.parse",
+            "InternationalizationExtension._validate_trans_variables",
+            "InternationalizationExtension._validate_trans_expression"
+          ],
+          "confidence": "high"
+        }
+      ]
+    }
+  ]
+}
+```
