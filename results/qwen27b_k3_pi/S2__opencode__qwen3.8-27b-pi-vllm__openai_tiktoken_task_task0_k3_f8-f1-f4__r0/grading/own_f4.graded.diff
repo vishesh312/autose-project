@@ -1,0 +1,50 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..5b9df15 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,8 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -97,9 +98,17 @@ class Encoding:
+         - Setting `allowed_special` to "all" will cause this function to treat all text
+           corresponding to special tokens to be encoded as special tokens.
+ 
++        If `chunk_size` is set to a positive integer, the text is split into consecutive
++        chunks of at most `chunk_size` characters and each chunk is encoded independently.
++        In this case the function returns a list of token lists, one per chunk, rather than
++        a single token list. This is useful for processing long documents within context
++        limits, as it avoids hand-rolling chunking logic.
++
+         ```
+         >>> enc.encode("hello world")
+         [31373, 995]
++        >>> enc.encode("hello world", chunk_size=5)
++        [[31373], [476, 75], [67]]
+         >>> enc.encode("<|endoftext|>", allowed_special={"<|endoftext|>"})
+         [50256]
+         >>> enc.encode("<|endoftext|>", allowed_special="all")
+@@ -110,6 +119,17 @@ class Encoding:
+         [27, 91, 437, 1659, 5239, 91, 29]
+         ```
+         """
++        if chunk_size is not None:
++            if chunk_size <= 0:
++                raise ValueError(f"chunk_size must be a positive integer, got {chunk_size}")
++            chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++            encoder = functools.partial(
++                self.encode,
++                allowed_special=allowed_special,
++                disallowed_special=disallowed_special,
++            )
++            return list(map(encoder, chunks))
++
+         if allowed_special == "all":
+             allowed_special = self.special_tokens_set
+         if disallowed_special == "all":

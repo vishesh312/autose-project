@@ -1,0 +1,106 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..117dc74 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import functools
++from collections import Counter
+ from concurrent.futures import ThreadPoolExecutor
+ from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence
+ 
+@@ -82,7 +83,15 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        return_repeated_pattern: bool = False,
++        max_tokens: int | None = None,
++        chunk_size: int | None = None,
++    ) -> (
++        list[int]
++        | tuple[list[int], dict[tuple[int, int], int]]
++        | list[list[int]]
++        | list[tuple[list[int], dict[tuple[int, int], int]]]
++    ):
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -97,9 +106,24 @@ class Encoding:
+         - Setting `allowed_special` to "all" will cause this function to treat all text
+           corresponding to special tokens to be encoded as special tokens.
+ 
++        If `chunk_size` is set to a positive integer, the text is split into consecutive
++        chunks of at most `chunk_size` characters and each chunk is encoded independently.
++        In this case the function returns a list of token lists, one per chunk, rather than
++        a single token list. This is useful for processing long documents within context
++        limits, as it avoids hand-rolling chunking logic.
++
++        If `return_repeated_pattern` is set to True, the function additionally returns a
++        dictionary mapping the top 3 most frequent adjacent token pairs to their
++        occurrence counts.
++
++        If `max_tokens` is set, a ValueError is raised if encoding the text would produce
++        more tokens than the specified limit.
++
+         ```
+         >>> enc.encode("hello world")
+         [31373, 995]
++        >>> enc.encode("hello world", chunk_size=5)
++        [[31373], [476, 75], [67]]
+         >>> enc.encode("<|endoftext|>", allowed_special={"<|endoftext|>"})
+         [50256]
+         >>> enc.encode("<|endoftext|>", allowed_special="all")
+@@ -110,6 +134,19 @@ class Encoding:
+         [27, 91, 437, 1659, 5239, 91, 29]
+         ```
+         """
++        if chunk_size is not None:
++            if chunk_size <= 0:
++                raise ValueError(f"chunk_size must be a positive integer, got {chunk_size}")
++            chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++            encoder = functools.partial(
++                self.encode,
++                allowed_special=allowed_special,
++                disallowed_special=disallowed_special,
++                return_repeated_pattern=return_repeated_pattern,
++                max_tokens=max_tokens,
++            )
++            return list(map(encoder, chunks))
++
+         if allowed_special == "all":
+             allowed_special = self.special_tokens_set
+         if disallowed_special == "all":
+@@ -121,7 +158,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +167,21 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        if max_tokens is not None and len(tokens) > max_tokens:
++            raise ValueError(
++                f"Text would produce {len(tokens)} tokens, which exceeds the maximum "
++                f"allowed limit of {max_tokens} tokens"
++            )
++
++        if return_repeated_pattern:
++            pair_counts = Counter(
++                (tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)
++            )
++            patterns = dict(pair_counts.most_common(3))
++            return tokens, patterns
++        return tokens
+ 
+     def encode_to_numpy(
+         self,
