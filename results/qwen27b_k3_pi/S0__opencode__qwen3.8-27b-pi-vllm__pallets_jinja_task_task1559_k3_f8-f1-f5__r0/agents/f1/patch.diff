@@ -1,0 +1,70 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..c0fa4f1 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -355,6 +355,10 @@ class InternationalizationExtension(Extension):
+         """Parse a translatable tag."""
+         lineno = next(parser.stream).lineno
+         num_called_num = False
++        string_context: t.Optional[str] = None
++        if parser.stream.current.type == "string":
++            string_context = parser.stream.current.value
++            next(parser.stream)
+ 
+         # find all the variables referenced.  Additionally a variable can be
+         # defined in the body of the trans block too, but this is checked at
+@@ -459,6 +463,7 @@ class InternationalizationExtension(Extension):
+             plural_expr,
+             bool(referenced),
+             num_called_num and have_plural,
++            string_context=string_context,
+         )
+         node.set_lineno(lineno)
+         if plural_expr_assignment is not None:
+@@ -514,6 +519,7 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr],
+         vars_referenced: bool,
+         num_called_num: bool,
++        string_context: t.Optional[str] = None,
+     ) -> nodes.Output:
+         """Generates a useful node from the data provided."""
+         newstyle = self.environment.newstyle_gettext  # type: ignore
+@@ -528,19 +534,27 @@ class InternationalizationExtension(Extension):
+ 
+         # singular only:
+         if plural_expr is None:
+-            gettext = nodes.Name("gettext", "load")
+-            node = nodes.Call(gettext, [nodes.Const(singular)], [], None, None)
+-
++            if string_context is None:
++                func_name = "gettext"
++                args: t.List[nodes.Expr] = [nodes.Const(singular)]
++            else:
++                func_name = "pgettext"
++                args = [nodes.Const(string_context), nodes.Const(singular)]
+         # singular and plural
+         else:
+-            ngettext = nodes.Name("ngettext", "load")
+-            node = nodes.Call(
+-                ngettext,
+-                [nodes.Const(singular), nodes.Const(plural), plural_expr],
+-                [],
+-                None,
+-                None,
+-            )
++            if string_context is None:
++                func_name = "ngettext"
++                args = [nodes.Const(singular), nodes.Const(plural), plural_expr]
++            else:
++                func_name = "npgettext"
++                args = [
++                    nodes.Const(string_context),
++                    nodes.Const(singular),
++                    nodes.Const(plural),
++                    plural_expr,
++                ]
++
++        node = nodes.Call(nodes.Name(func_name, "load"), args, [], None, None)
+ 
+         # in case newstyle gettext is used, the method is powerful
+         # enough to handle the variable expansion and autoescape
