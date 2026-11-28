@@ -1,0 +1,151 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..13f3e6a8 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,10 @@
++import ast
+ import asyncio
+ import inspect
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -261,6 +262,30 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize the incoming value into the internal ``{"tool_calls": [...]}`` structure.
++
++        Accepts the usual dict/list JSON structures as well as a string of
++        Python-style function calls, which is routed through :func:`parse_python_calls`.
++        """
++        if isinstance(data, cls):
++            return data
++        if isinstance(data, str):
++            return parse_python_calls(data)
++        if isinstance(data, list):
++            return {"tool_calls": data}
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                if isinstance(data["tool_calls"], str):
++                    return parse_python_calls(data["tool_calls"])
++                return data
++            if "name" in data:
++                return {"tool_calls": [data]}
++            return data
++        raise ValueError(f"Received invalid value for `dspy.ToolCalls`: {data}")
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -310,6 +335,103 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _parse_literal_value(node: ast.AST) -> Any:
++    """Recursively convert an allowed AST node into a Python literal value.
++
++    Only literals are permitted: strings, numbers, booleans, ``None``, and
++    dicts/lists/tuples of literals. Tuples are converted to lists for JSON
++    compatibility. Anything else raises a :class:`ValueError`.
++    """
++    if isinstance(node, ast.Constant):
++        value = node.value
++        if value is None or isinstance(value, (bool, str, int, float)):
++            return value
++        raise ValueError("Only literal values are allowed.")
++    if isinstance(node, ast.Dict):
++        result = {}
++        for key_node, value_node in zip(node.keys, node.values):
++            if key_node is None or value_node is None:
++                raise ValueError("Only literal values are allowed.")
++            key = _parse_literal_value(key_node)
++            if not isinstance(key, str):
++                raise ValueError("Dictionary keys must be string literals.")
++            result[key] = _parse_literal_value(value_node)
++        return result
++    if isinstance(node, ast.List):
++        return [_parse_literal_value(el) for el in node.elts]
++    if isinstance(node, ast.Tuple):
++        return [_parse_literal_value(el) for el in node.elts]
++    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
++        operand = _parse_literal_value(node.operand)
++        if isinstance(operand, bool) or not isinstance(operand, (int, float)):
++            raise ValueError("Only literal values are allowed.")
++        return -operand if isinstance(node.op, ast.USub) else operand
++    raise ValueError("Only literal values are allowed.")
++
++
++def _extract_callee_name(func: ast.AST) -> str:
++    """Extract the tool name from a call's callee, allowing ``foo`` and ``pkg.foo``."""
++    if isinstance(func, ast.Name):
++        return func.id
++    if isinstance(func, ast.Attribute):
++        return func.attr
++    raise ValueError("Only simple function call names are supported.")
++
++
++def parse_python_calls(text: str) -> dict:
++    """Parse one or more Python-style function calls into a normalized ``ToolCalls`` dict.
++
++    This is a minimal, safe (no-evaluation) parser that accepts a single or multiple
++    top-level Python-style function calls in a string and normalizes them into the
++    internal ``{"tool_calls": [{"name": ..., "args": {...}}, ...]}`` format.
++
++    Only keyword arguments with literal values (strings, numbers, booleans, ``None``,
++    and dicts/lists/tuples of literals) are supported. Positional arguments, nested
++    calls, names/variables, lambdas, comprehensions, f-strings, and other non-literal
++    expressions are rejected.
++
++    Args:
++        text: A string containing one or more top-level Python-style function calls,
++            each on its own line or separated by ``;`` (e.g., ``search(q="nlp")``).
++
++    Returns:
++        A dict of the form ``{"tool_calls": [{"name": ..., "args": {...}}, ...]}``
++        with calls in source order.
++
++    Example:
++
++        ```python
++        parse_python_calls('search(q="nlp"); search(q="ml", top_k=3)')
++        # {'tool_calls': [{'name': 'search', 'args': {'q': 'nlp'}},
++        #                 {'name': 'search', 'args': {'q': 'ml', 'top_k': 3}}]}
++        ```
++    """
++    try:
++        tree = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Could not parse Python calls: {e}") from e
++
++    calls = []
++    for stmt in tree.body:
++        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
++            raise ValueError("Expected top-level function call(s), e.g., search(q=\"nlp\").")
++        call = stmt.value
++        name = _extract_callee_name(call.func)
++        if call.args:
++            raise ValueError("Only keyword arguments supported; found positional.")
++        kwargs = {}
++        for kw in call.keywords:
++            if kw.arg is None:
++                raise ValueError("Only named keyword arguments are supported.")
++            kwargs[kw.arg] = _parse_literal_value(kw.value)
++        calls.append({"name": name, "args": kwargs})
++
++    if not calls:
++        raise ValueError("Expected at least one function call, e.g., search(q=\"nlp\").")
++
++    return {"tool_calls": calls}
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 
