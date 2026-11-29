@@ -1,0 +1,131 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..c6fa98f 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -280,6 +280,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +428,11 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        #: An optional callback invoked when the context exits (is
++        #: closed). It receives the context object as its only
++        #: argument.
++        self.on_exit: t.Callable[[Context], t.Any] | None = on_exit
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -604,13 +610,22 @@ class Context:
+ 
+     def close(self) -> None:
+         """Invoke all close callbacks registered with
+-        :meth:`call_on_close`, and exit all context managers entered
+-        with :meth:`with_resource`.
++        :meth:`call_on_close`, exit all context managers entered
++        with :meth:`with_resource`, and invoke the :attr:`on_exit`
++        callback if one was provided.
+         """
+         self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++        if self.on_exit is not None:
++            try:
++                self.on_exit(self)
++            except Exception:
++                # Errors in the on_exit callback must not interfere
++                # with normal context cleanup.
++                pass
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``
+@@ -1123,6 +1138,7 @@ class Command:
+         info_name: str | None,
+         args: list[str],
+         parent: Context | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+         **extra: t.Any,
+     ) -> Context:
+         """This function when given an info name and arguments will kick
+@@ -1139,12 +1155,18 @@ class Command:
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
++        :param on_exit: an optional callback that is invoked when the
++                        context exits (is closed). It receives the
++                        context object as its only argument.
+         :param extra: extra keyword arguments forwarded to the context
+                       constructor.
+ 
+         .. versionchanged:: 8.0
+             Added the :attr:`context_class` attribute.
+         """
++        if on_exit is not None:
++            extra["on_exit"] = on_exit
++
+         for key, value in self.context_settings.items():
+             if key not in extra:
+                 extra[key] = value
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..f0203e3 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -529,6 +529,23 @@ def _is_incomplete_option(ctx: Context, args: list[str], param: Parameter) -> bo
+     return last_option is not None and last_option in param.opts
+ 
+ 
++def _close_context_chain(ctx: Context) -> Context:
++    """Close the context and all its parent contexts so that cleanup
++    callbacks (including ``on_exit`` hooks) run, and return the
++    context.
++    """
++    nodes: list[Context] = []
++    node: Context | None = ctx
++    while node is not None:
++        nodes.append(node)
++        node = node.parent
++
++    for node in nodes:
++        node.close()
++
++    return ctx
++
++
+ def _resolve_context(
+     cli: Command,
+     ctx_args: cabc.MutableMapping[str, t.Any],
+@@ -555,7 +572,7 @@ def _resolve_context(
+                 name, cmd, args = command.resolve_command(ctx, args)
+ 
+                 if cmd is None:
+-                    return ctx
++                    return _close_context_chain(ctx)
+ 
+                 ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
+                 args = ctx._protected_args + ctx.args
+@@ -566,7 +583,7 @@ def _resolve_context(
+                     name, cmd, args = command.resolve_command(ctx, args)
+ 
+                     if cmd is None:
+-                        return ctx
++                        return _close_context_chain(ctx)
+ 
+                     sub_ctx = cmd.make_context(
+                         name,
+@@ -583,7 +600,7 @@ def _resolve_context(
+         else:
+             break
+ 
+-    return ctx
++    return _close_context_chain(ctx)
+ 
+ 
+ def _resolve_incomplete(
