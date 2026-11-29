@@ -1,0 +1,14 @@
+Confirmed. Both tasks are confined to `src/jinja2/loaders.py`. f6 touches each loader's constructor and get_source; f10 touches BaseLoader (add_alias/remove_alias/get_source) and possibly subclasses if they override get_source (ChoiceLoader, PrefixLoader).
+
+```json
+{
+  "tasks": [
+    {"id": "f6", "files": [
+      {"path": "src/jinja2/loaders.py", "functions": ["BaseLoader", "FileSystemLoader.__init__", "FileSystemLoader.get_source", "PackageLoader.__init__", "PackageLoader.get_source", "DictLoader.__init__", "DictLoader.get_source", "FunctionLoader.__init__", "FunctionLoader.get_source", "PrefixLoader.__init__", "PrefixLoader.get_source", "ChoiceLoader.__init__", "ChoiceLoader.get_source"], "confidence": "high"}
+    ]},
+    {"id": "f10", "files": [
+      {"path": "src/jinja2/loaders.py", "functions": ["BaseLoader.add_alias", "BaseLoader.remove_alias", "BaseLoader.get_source", "ChoiceLoader.get_source", "PrefixLoader.get_source"], "confidence": "high"}
+    ]}
+  ]
+}
+```
