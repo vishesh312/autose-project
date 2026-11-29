@@ -1,0 +1,437 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..1d619a4 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -362,10 +362,20 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr] = None
+         plural_expr_assignment: t.Optional[nodes.Assign] = None
+         variables: t.Dict[str, nodes.Expr] = {}
++        context: t.Optional[nodes.Const] = None
+         trimmed = None
++
++        # An optional leading string literal is the context for
++        # pgettext/npgettext lookups, e.g. ``{% trans "title" %}``.
++        if parser.stream.current.type == "string":
++            context = nodes.Const(parser.stream.current.value, lineno=lineno)
++            next(parser.stream)
++
+         while parser.stream.current.type != "block_end":
+-            if variables:
+-                parser.stream.expect("comma")
++            # commas are optional separators between items in the header
++            if parser.stream.current.type == "comma":
++                next(parser.stream)
++                continue
+ 
+             # skip colon for python compatibility
+             if parser.stream.skip_if("colon"):
+@@ -445,6 +455,8 @@ class InternationalizationExtension(Extension):
+         elif plural_expr is None:
+             parser.fail("pluralize without variables", lineno)
+ 
++        self._validate_trans_variables(variables, parser, lineno)
++
+         if trimmed is None:
+             trimmed = self.environment.policies["ext.i18n.trimmed"]
+         if trimmed:
+@@ -459,6 +471,7 @@ class InternationalizationExtension(Extension):
+             plural_expr,
+             bool(referenced),
+             num_called_num and have_plural,
++            context,
+         )
+         node.set_lineno(lineno)
+         if plural_expr_assignment is not None:
+@@ -514,6 +527,7 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr],
+         vars_referenced: bool,
+         num_called_num: bool,
++        context: t.Optional[nodes.Const] = None,
+     ) -> nodes.Output:
+         """Generates a useful node from the data provided."""
+         newstyle = self.environment.newstyle_gettext  # type: ignore
+@@ -526,21 +540,18 @@ class InternationalizationExtension(Extension):
+             if plural:
+                 plural = plural.replace("%%", "%")
+ 
+-        # singular only:
++        # pick the gettext function based on context and plural forms
+         if plural_expr is None:
+-            gettext = nodes.Name("gettext", "load")
+-            node = nodes.Call(gettext, [nodes.Const(singular)], [], None, None)
+-
+-        # singular and plural
++            func_name = "pgettext" if context is not None else "gettext"
++            args = (nodes.Const(singular),)
+         else:
+-            ngettext = nodes.Name("ngettext", "load")
+-            node = nodes.Call(
+-                ngettext,
+-                [nodes.Const(singular), nodes.Const(plural), plural_expr],
+-                [],
+-                None,
+-                None,
+-            )
++            func_name = "npgettext" if context is not None else "ngettext"
++            args = (nodes.Const(singular), nodes.Const(plural), plural_expr)
++
++        if context is not None:
++            args = (context,) + args
++
++        node = nodes.Call(nodes.Name(func_name, "load"), list(args), [], None, None)
+ 
+         # in case newstyle gettext is used, the method is powerful
+         # enough to handle the variable expansion and autoescape
+@@ -570,6 +581,344 @@ class InternationalizationExtension(Extension):
+                 )
+         return nodes.Output([node])
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate the names and expressions of translation block variables."""
++        reserved = GETTEXT_FUNCTIONS
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r} for translation variables: "
++                    "Python identifiers are required.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in reserved:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation "
++                    "function names.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate a single translation variable expression."""
++        if isinstance(expr, (nodes.Const, nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test)):
++            return
++        if isinstance(expr, nodes.Call) and isinstance(expr.node, nodes.Name):
++            return
++        if isinstance(expr, (nodes.TemplateData, nodes.Output)):
++            parser.fail(
++                f"Variable {name!r} uses template data which is not suitable "
++                "for translation contexts.",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++        parser.fail(
++            f"Variable {name!r} uses an expression that cannot be used in "
++            "translation contexts.",
++            lineno,
++            exc=TemplateSyntaxError,
++        )
++
++
++class ConditionalI18nExtension(Extension):
++    """Adds a ``ctrans`` tag that conditionally renders translations based on
++    a runtime boolean expression, falling back to plain content otherwise.
++    """
++
++    tags = {"ctrans"}
++
++    def parse(self, parser: "Parser") -> t.Union[nodes.Node, t.List[nodes.Node]]:
++        """Parse a conditional translation tag."""
++        lineno = next(parser.stream).lineno
++
++        # The first token(s) up to the variables form the condition expression.
++        # We parse the condition as an expression.  Because a plain ``name`` is
++        # also an expression, this handles ``{% ctrans use_i18n %}`` as well as
++        # ``{% ctrans use_i18n and count > 2 %}``.
++        condition = parser.parse_expression()
++
++        num_called_num = False
++        plural_expr: t.Optional[nodes.Expr] = None
++        plural_expr_assignment: t.Optional[nodes.Assign] = None
++        variables: t.Dict[str, nodes.Expr] = {}
++        trimmed = None
++
++        # After the condition, parse optional variable declarations and the
++        # trimmed/notrimmed modifier, mirroring the standard ``trans`` tag.
++        while parser.stream.current.type != "block_end":
++            # commas are optional separators between items in the header
++            if parser.stream.current.type == "comma":
++                next(parser.stream)
++                continue
++
++            # skip colon for python compatibility
++            if parser.stream.skip_if("colon"):
++                break
++
++            token = parser.stream.expect("name")
++            if token.value in variables:
++                parser.fail(
++                    f"translatable variable {token.value!r} defined twice.",
++                    token.lineno,
++                    exc=TemplateAssertionError,
++                )
++
++            if parser.stream.current.type == "assign":
++                next(parser.stream)
++                variables[token.value] = var = parser.parse_expression()
++            elif trimmed is None and token.value in ("trimmed", "notrimmed"):
++                trimmed = token.value == "trimmed"
++                continue
++            else:
++                variables[token.value] = var = nodes.Name(token.value, "load")
++
++            if plural_expr is None:
++                if isinstance(var, nodes.Call):
++                    plural_expr = nodes.Name("_trans", "load")
++                    variables[token.value] = plural_expr
++                    plural_expr_assignment = nodes.Assign(
++                        nodes.Name("_trans", "store"), var
++                    )
++                else:
++                    plural_expr = var
++                num_called_num = token.value == "num"
++
++        parser.stream.expect("block_end")
++
++        plural = None
++        have_plural = False
++        referenced: t.Set[str] = set()
++
++        # parse the translatable (singular) content up to ``pluralize``,
++        # ``fallback`` or ``endctrans``.
++        singular_names, singular = self._parse_block(parser, ("pluralize", "fallback", "endctrans"))
++        if singular_names:
++            referenced.update(singular_names)
++            if plural_expr is None:
++                plural_expr = nodes.Name(singular_names[0], "load")
++                num_called_num = singular_names[0] == "num"
++
++        # optional pluralize block
++        if parser.stream.current.test("name:pluralize"):
++            have_plural = True
++            next(parser.stream)
++            if parser.stream.current.type != "block_end":
++                token = parser.stream.expect("name")
++                if token.value not in variables:
++                    parser.fail(
++                        f"unknown variable {token.value!r} for pluralization",
++                        token.lineno,
++                        exc=TemplateAssertionError,
++                    )
++                plural_expr = variables[token.value]
++                num_called_num = token.value == "num"
++            parser.stream.expect("block_end")
++            plural_names, plural = self._parse_block(parser, ("fallback",))
++            referenced.update(plural_names)
++        else:
++            # current token is the singular-block terminator (fallback/endctrans)
++            pass
++
++        # mandatory fallback block
++        if not parser.stream.current.test("name:fallback"):
++            parser.fail(
++                "conditional translation block: expected 'fallback' block",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++        next(parser.stream)
++        parser.stream.expect("block_end")
++        fallback_names, fallback = self._parse_block(parser, ())
++        # consume the ``endctrans`` token
++        next(parser.stream)
++        referenced.update(fallback_names)
++
++        # register free names as simple name expressions
++        for name in referenced:
++            if name not in variables:
++                variables[name] = nodes.Name(name, "load")
++
++        if not have_plural:
++            plural_expr = None
++        elif plural_expr is None:
++            parser.fail("pluralize without variables", lineno)
++
++        if trimmed is None:
++            trimmed = self.environment.policies["ext.i18n.trimmed"]
++        if trimmed:
++            singular = self._trim_whitespace(singular)
++            fallback = self._trim_whitespace(fallback)
++            if plural:
++                plural = self._trim_whitespace(plural)
++
++        node = self._make_conditional_node(
++            condition,
++            singular,
++            plural,
++            variables,
++            plural_expr,
++            bool(referenced),
++            num_called_num and have_plural,
++            fallback,
++        )
++        node.set_lineno(lineno)
++
++        if plural_expr_assignment is not None:
++            return [plural_expr_assignment, node]
++        return node
++
++    def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
++        return _ws_re.sub(" ", string.strip())
++
++    def _parse_block(
++        self, parser: "Parser", terminators: t.Sequence[str]
++    ) -> t.Tuple[t.List[str], str]:
++        """Parse content until one of the given block tag names (or endctrans)."""
++        referenced = []
++        buf = []
++        terminators = set(terminators) | {"endctrans"}
++
++        while True:
++            if parser.stream.current.type == "data":
++                buf.append(parser.stream.current.value.replace("%", "%%"))
++                next(parser.stream)
++            elif parser.stream.current.type == "variable_begin":
++                next(parser.stream)
++                name = parser.stream.expect("name").value
++                referenced.append(name)
++                buf.append(f"%({name})s")
++                parser.stream.expect("variable_end")
++            elif parser.stream.current.type == "block_begin":
++                next(parser.stream)
++                if parser.stream.current.test("name:endctrans") or (
++                    parser.stream.current.type == "name"
++                    and parser.stream.current.value in terminators
++                ):
++                    break
++                parser.fail(
++                    "control structures in translatable sections are not allowed"
++                )
++            elif parser.stream.eos:
++                parser.fail("unclosed conditional translation block")
++            else:
++                raise RuntimeError("internal parser error")
++
++        return referenced, concat(buf)
++
++    def _make_conditional_node(
++        self,
++        condition: nodes.Expr,
++        singular: str,
++        plural: t.Optional[str],
++        variables: t.Dict[str, nodes.Expr],
++        plural_expr: t.Optional[nodes.Expr],
++        vars_referenced: bool,
++        num_called_num: bool,
++        fallback: str,
++    ) -> nodes.Output:
++        """Build an If node: translate when the condition holds, else render
++        the fallback content with variable substitution."""
++        i18n_ext = self.environment.extensions.get(
++            InternationalizationExtension.identifier
++        )
++
++        if i18n_ext is not None:
++            true_body: nodes.Node = i18n_ext._make_node(
++                singular,
++                plural,
++                variables,
++                plural_expr,
++                vars_referenced,
++                num_called_num,
++            )
++        else:
++            true_body = self._make_translation_node(
++                singular, plural, variables, plural_expr, vars_referenced, num_called_num
++            )
++
++        false_body = self._make_fallback_node(fallback, variables)
++
++        if_node = nodes.If(condition, [true_body], [], [false_body])
++        return if_node
++
++    def _make_fallback_node(self, fallback: str, variables: t.Dict[str, nodes.Expr]) -> nodes.Output:
++        """Render the fallback content directly with variable substitution."""
++        newstyle = getattr(self.environment, "newstyle_gettext", False)
++        if not variables and not newstyle:
++            fallback = fallback.replace("%%", "%")
++
++        if variables:
++            node: nodes.Expr = nodes.Mod(
++                nodes.Const(fallback),
++                nodes.Dict(
++                    [nodes.Pair(nodes.Const(key), value) for key, value in variables.items()]
++                ),
++            )
++            node = nodes.MarkSafeIfAutoescape(node)
++        else:
++            node = nodes.MarkSafeIfAutoescape(nodes.Const(fallback))
++        return nodes.Output([node])
++
++    def _make_translation_node(
++        self,
++        singular: str,
++        plural: t.Optional[str],
++        variables: t.Dict[str, nodes.Expr],
++        plural_expr: t.Optional[nodes.Expr],
++        vars_referenced: bool,
++        num_called_num: bool,
++    ) -> nodes.Output:
++        """Fallback node construction when the i18n extension is not loaded."""
++        newstyle = getattr(self.environment, "newstyle_gettext", False)
++        node: nodes.Expr
++
++        if not vars_referenced and not newstyle:
++            singular = singular.replace("%%", "%")
++            if plural:
++                plural = plural.replace("%%", "%")
++
++        if plural_expr is None:
++            gettext = nodes.Name("gettext", "load")
++            node = nodes.Call(gettext, [nodes.Const(singular)], [], None, None)
++        else:
++            ngettext = nodes.Name("ngettext", "load")
++            node = nodes.Call(
++                ngettext,
++                [nodes.Const(singular), nodes.Const(plural), plural_expr],
++                [],
++                None,
++                None,
++            )
++
++        if newstyle:
++            for key, value in variables.items():
++                if num_called_num and key == "num":
++                    continue
++                node.kwargs.append(nodes.Keyword(key, value))
++        else:
++            node = nodes.MarkSafeIfAutoescape(node)
++            if variables:
++                node = nodes.Mod(
++                    node,
++                    nodes.Dict(
++                        [nodes.Pair(nodes.Const(key), value) for key, value in variables.items()]
++                    ),
++                )
++        return nodes.Output([node])
++
+ 
+ class ExprStmtExtension(Extension):
+     """Adds a `do` tag to Jinja that works like the print statement just
+@@ -849,6 +1198,7 @@ def babel_extract(
+ 
+ #: nicer import names
+ i18n = InternationalizationExtension
++conditional_i18n = ConditionalI18nExtension
+ do = ExprStmtExtension
+ loopcontrols = LoopControlExtension
+ debug = DebugExtension
