@@ -1,0 +1,56 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..a4e4a6a8 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -254,10 +256,43 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize_value(value: Any) -> Any:
++    """Recursively canonicalize a value for stable fingerprinting.
++
++    - Sorts dict keys.
++    - Converts tuples to lists.
++    - Strips leading/trailing whitespace from string values.
++    - Preserves numeric and boolean types (no type coercion).
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize_value(v) for k, v in sorted(value.items())}
++    if isinstance(value, tuple):
++        return [_canonicalize_value(v) for v in value]
++    if isinstance(value, list):
++        return [_canonicalize_value(v) for v in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data):
++            super().__init__(**data)
++            canonical_args = _canonicalize_value(self.args)
++            canonical = json.dumps(
++                {"name": self.name, "args": canonical_args},
++                sort_keys=True,
++                separators=(",", ":"),
++            )
++            hex_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
++            object.__setattr__(self, "fingerprint", hex_digest)
++            object.__setattr__(self, "id", hex_digest[:8])
+ 
+     tool_calls: list[ToolCall]
+ 
