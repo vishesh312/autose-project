@@ -1,0 +1,187 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..40083915 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,8 @@
++import ast
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -254,13 +257,173 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize_value(value: Any) -> Any:
++    """Recursively canonicalize a JSON-like value for fingerprinting.
++
++    - Sorts dict keys recursively (handled at serialization time via sort_keys).
++    - Converts tuples to lists.
++    - Strips leading/trailing whitespace from string values.
++    - Leaves numeric and boolean types untouched (no coercion).
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize_value(v) for k, v in value.items()}
++    if isinstance(value, (list, tuple)):
++        return [_canonicalize_value(item) for item in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
++def _literal_from_ast_node(node: ast.AST) -> Any:
++    """Safely convert an allowed AST node into a Python literal.
++
++    Allowed nodes: Constant, Dict, List, Tuple (recursively), and UnaryOp
++    (``-`` / ``+``) applied to numeric constants. Everything else raises ValueError.
++    """
++    if isinstance(node, ast.Constant):
++        if node.value is None or isinstance(node.value, (bool, int, float, str)):
++            return node.value
++        raise ValueError("Only literal values are allowed.")
++    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
++        operand = _literal_from_ast_node(node.operand)
++        if not isinstance(operand, (int, float)) or isinstance(operand, bool):
++            raise ValueError("Only literal values are allowed.")
++        return -operand if isinstance(node.op, ast.USub) else operand
++    if isinstance(node, (ast.List, ast.Tuple)):
++        # Tuples are converted to lists for JSON compatibility.
++        return [_literal_from_ast_node(elt) for elt in node.elts]
++    if isinstance(node, ast.Dict):
++        result: dict[str, Any] = {}
++        for key_node, value_node in zip(node.keys, node.values):
++            if key_node is None:
++                raise ValueError("Only literal values are allowed.")
++            key = _literal_from_ast_node(key_node)
++            if not isinstance(key, str):
++                raise ValueError("Dict keys must be string literals.")
++            result[key] = _literal_from_ast_node(value_node)
++        return result
++    raise ValueError("Only literal values are allowed.")
++
++
++def parse_python_calls(text: str) -> dict:
++    """Parse one or more Python-style tool calls into the canonical dict format.
++
++    Accepts a string containing one or more top-level function call expressions,
++    e.g. ``search(q="nlp")`` or ``foo(a=1)\nbar(b="x")`` (or separated by ``;``).
++    Only keyword arguments and literal values (strings, numbers, bools, ``None``,
++    and nested dict/list/tuple of literals) are supported. Nothing is evaluated.
++
++    Args:
++        text: The text containing the tool call expressions.
++
++    Returns:
++        A dict of the form ``{"tool_calls": [{"name": ..., "args": {...}}, ...]}``
++        with calls in source order.
++
++    Raises:
++        ValueError: If the text does not contain valid tool call expressions.
++    """
++    try:
++        tree = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Could not parse tool call text: {e.msg}") from e
++
++    calls: list[dict[str, Any]] = []
++    for node in tree.body:
++        if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
++            raise ValueError("Only top-level tool call expressions are supported.")
++        call = node.value
++
++        # Extract the callee name: allow `foo` and `pkg.foo` (-> "foo").
++        func = call.func
++        if isinstance(func, ast.Name):
++            name = func.id
++        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
++            name = func.attr
++        else:
++            raise ValueError("Only simple call names like `foo` or `pkg.foo` are supported.")
++
++        # Keyword arguments only.
++        if call.args:
++            raise ValueError(
++                "Only keyword arguments are supported; positional arguments found. "
++                'Please rewrite the call using keywords, e.g. foo(a=1, b="x").'
++            )
++        args: dict[str, Any] = {}
++        for kw in call.keywords:
++            if kw.arg is None:
++                raise ValueError("Only keyword arguments are supported; **kwargs are not allowed.")
++            args[kw.arg] = _literal_from_ast_node(kw.value)
++
++        calls.append({"name": name, "args": args})
++
++    if not calls:
++        raise ValueError("No tool calls found in the input text.")
++    return {"tool_calls": calls}
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str
++        id: str
++
++        def __init__(self, name: str, args: dict[str, Any], **data):
++            # Compute the fingerprint once at creation time from the tool name and
++            # canonicalized args. It is stored read-only and never recomputed.
++            canonical = {"name": name, "args": _canonicalize_value(args)}
++            digest = hashlib.sha256(
++                json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
++            ).hexdigest()
++            super().__init__(name=name, args=args, fingerprint=digest, id=digest[:8], **data)
+ 
+     tool_calls: list[ToolCall]
+ 
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Validate and normalize input data into the internal tool call structure.
++
++        Accepts:
++        - A dict with a ``tool_calls`` key (canonical format).
++        - A single dict with ``name`` and ``args`` keys.
++        - A list of dicts each with ``name``/``args`` keys.
++        - A JSON string of any of the above.
++        - A string of Python-style call expressions (parsed via parse_python_calls).
++
++        Returns a normalized Python structure (dict/list/string), not a ToolCalls instance.
++        """
++        if isinstance(data, str):
++            stripped = data.strip()
++            try:
++                data = json.loads(stripped)
++            except (json.JSONDecodeError, ValueError):
++                try:
++                    return parse_python_calls(stripped)
++                except ValueError:
++                    return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                if not isinstance(data["tool_calls"], list):
++                    raise ValueError("'tool_calls' must be a list of tool call objects.")
++            elif "name" in data and "args" in data:
++                pass  # single tool call object, accepted as-is
++            else:
++                raise ValueError(
++                    "Invalid tool call input: expected a dict with 'tool_calls', or a single "
++                    "dict with 'name' and 'args'."
++                )
++            return data
++
++        if isinstance(data, list):
++            for item in data:
++                if not isinstance(item, dict) or "name" not in item or "args" not in item:
++                    raise ValueError("Invalid tool call input: each item must be a dict with 'name' and 'args'.")
++            return data
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
