@@ -1,0 +1,112 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..d02a4765 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,6 @@
+ import asyncio
+ import inspect
++import re
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -116,6 +117,9 @@ class Tool(Type):
+         self.has_kwargs = any(param.kind == param.VAR_KEYWORD for param in sig.parameters.values())
+ 
+     def _validate_and_parse_args(self, **kwargs):
++        # Coerce string values to proper Python types / normalized units before validation.
++        kwargs = coerce_args(kwargs, schema=self.args)
++
+         # Validate the args value comply to the json schema.
+         for k, v in kwargs.items():
+             if k not in self.args:
+@@ -310,6 +314,90 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++_DURATION_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)\s*$", re.IGNORECASE)
++_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(KB|MB|GB)\s*$", re.IGNORECASE)
++_INT_RE = re.compile(r"^\s*-?\d+\s*$")
++_FLOAT_RE = re.compile(r"^\s*-?(?:\d+\.?\d*|\.\d+)\s*$")
++
++_DURATION_TO_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
++_SIZE_TO_BYTES = {"kb": 1_000, "mb": 1_000_000, "gb": 1_000_000_000}
++
++
++def _coerce_scalar(value: str, schema: dict) -> Any:
++    """Coerce a single string value based on the target field's json schema."""
++    if not isinstance(value, str):
++        return value
++
++    trimmed = value.strip()
++    if trimmed == "":
++        return value
++
++    type_str = schema.get("type") if isinstance(schema, dict) else None
++    type_list = type_str if isinstance(type_str, list) else [type_str] if type_str is not None else []
++    formats = schema.get("format") if isinstance(schema, dict) else None
++
++    # Booleans: "true"/"false" (case-insensitive) -> True/False.
++    if "boolean" in type_list or (formats == "boolean"):
++        lowered = trimmed.lower()
++        if lowered in ("true", "false"):
++            return lowered == "true"
++        return value
++
++    numeric = "integer" in type_list or "number" in type_list
++    if numeric or formats in ("duration", "bytes", "number", "integer"):
++        # Units: durations -> seconds (float), sizes -> bytes (int).
++        duration_match = _DURATION_RE.match(trimmed)
++        if duration_match and ("number" in type_list or "integer" in type_list or formats == "duration"):
++            number, unit = duration_match.groups()
++            return float(number) * _DURATION_TO_SECONDS[unit.lower()]
++        size_match = _SIZE_RE.match(trimmed)
++        if size_match and ("integer" in type_list or "number" in type_list or formats == "bytes"):
++            number, unit = size_match.groups()
++            return int(float(number) * _SIZE_TO_BYTES[unit.lower()])
++
++        if numeric:
++            if _INT_RE.match(trimmed):
++                try:
++                    return int(trimmed)
++                except ValueError:
++                    return value
++            if _FLOAT_RE.match(trimmed):
++                try:
++                    return float(trimmed)
++                except ValueError:
++                    return value
++
++    return value
++
++
++def coerce_args(kwargs: dict[str, Any], schema: dict[str, Any] | None = None) -> dict[str, Any]:
++    """Coerce string arguments to proper Python types and normalized units (pre-validation).
++
++    This is a minimal, safe coercion layer: it only operates on string values and only
++    when the target field's json schema type is compatible (integer, number, boolean, or
++    an explicit `format` of `duration`/`bytes`). Failures leave the original value
++    untouched so that downstream validation can produce a clear error.
++
++    Args:
++        kwargs: The tool arguments to coerce.
++        schema: The json schema mapping from arg name to arg schema. If None, no coercion happens.
++
++    Returns:
++        A shallow copy of kwargs with coerced scalar values.
++    """
++    if not schema:
++        return dict(kwargs)
++
++    coerced = {}
++    for k, v in kwargs.items():
++        field_schema = schema.get(k)
++        if isinstance(v, str) and isinstance(field_schema, dict):
++            coerced[k] = _coerce_scalar(v, field_schema)
++        else:
++            coerced[k] = v
++    return coerced
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 

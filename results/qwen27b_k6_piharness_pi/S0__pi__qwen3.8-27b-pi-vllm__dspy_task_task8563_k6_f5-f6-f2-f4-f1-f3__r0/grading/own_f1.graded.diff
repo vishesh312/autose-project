@@ -1,0 +1,43 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..a69e6d94 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -261,6 +261,38 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Validate and normalize a tool calls payload.
++
++        Accepts the canonical ``{"tool_calls": [...]}`` structure, a single
++        ``{"name": ..., "args": ...}`` object, or a bare list of such objects,
++        and normalizes them into the expected internal format. Plain JSON
++        strings are parsed first. Returns the normalized Python structure
++        (dict or list); non-JSON strings are returned unchanged.
++        """
++        if isinstance(data, str):
++            import json
++
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, ValueError):
++                return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        if isinstance(data, list):
++            if all(isinstance(item, dict) and "name" in item and "args" in item for item in data) and data:
++                return {"tool_calls": data}
++            return data
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
