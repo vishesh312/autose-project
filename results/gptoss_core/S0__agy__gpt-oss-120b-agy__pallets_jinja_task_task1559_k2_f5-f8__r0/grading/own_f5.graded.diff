@@ -1,0 +1,74 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..84f56ad 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -452,6 +452,8 @@ class InternationalizationExtension(Extension):
+             if plural:
+                 plural = self._trim_whitespace(plural)
+ 
++        # Validate translation variables before node creation
++        self._validate_trans_variables(variables, parser, lineno)
+         node = self._make_node(
+             singular,
+             plural,
+@@ -466,6 +468,60 @@ class InternationalizationExtension(Extension):
+         else:
+             return node
+ 
++    def _validate_trans_variables(self, variables: t.Dict[str, nodes.Expr], parser: "Parser", lineno: int) -> None:
++        """Validate variable names and expressions used in trans blocks.
++
++        Checks that variable names are valid Python identifiers, do not clash with
++        translation function names, and that each expression is of an allowed
++        type.
++        """
++        for name, expr in variables.items():
++            # Name must be a valid identifier
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r} in translation block; must be a valid Python identifier.",
++                    lineno,
++                    exc=TemplateAssertionError,
++                )
++            # Name must not conflict with gettext functions
++            if name in GETTEXT_FUNCTIONS:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation function names.",
++                    lineno,
++                    exc=TemplateAssertionError,
++                )
++            # Validate the expression itself
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(self, name: str, expr: nodes.Expr, parser: "Parser", lineno: int) -> None:
++        """Validate a single expression used for a translation variable.
++
++        Allowed expression node types are:
++        - nodes.Const (literal values)
++        - nodes.Name (variable reference)
++        - nodes.Call with a simple Name function
++        - nodes.Getattr (attribute access)
++        - nodes.Filter (filter expression)
++        - nodes.Test (test expression)
++        """
++        # Simple allowed types
++        allowed = (nodes.Const, nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test)
++        if isinstance(expr, nodes.Call):
++            # Only simple function calls where the callee is a Name are allowed
++            if not isinstance(expr.node, nodes.Name):
++                parser.fail(
++                    f"Invalid expression for variable {name!r}: only simple function calls with a name are allowed.",
++                    lineno,
++                    exc=TemplateAssertionError,
++                )
++            # Arguments are not further checked here
++        elif not isinstance(expr, allowed):
++            parser.fail(
++                f"Invalid expression type for variable {name!r} in translation block.",
++                lineno,
++                exc=TemplateAssertionError,
++            )
++
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 

@@ -1,0 +1,89 @@
+{
+  "agent_id": "f4",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    4
+  ],
+  "started": 1795975190.720271,
+  "ended": 1795975457.658251,
+  "busy_s": 266.78027081489563,
+  "usage": {
+    "input": 2146612,
+    "cached_input": 1991693,
+    "cache_write": 0,
+    "output": 9826,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 54
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    3
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "read": 7,
+    "shell": 37,
+    "other": 4,
+    "edit": 5
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795975190.7209542,
+      "ended": 1795975457.501225,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 2146612,
+        "cached_input": 1991693,
+        "cache_write": 0,
+        "output": 9826,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 54
+      },
+      "num_turns": 1,
+      "session_id": "76fe9fa9-31bd-4e59-855d-ba4a930bad3a",
+      "nudge_reason": null,
+      "final_text_tail": "Deterministic parse fingerprinting for `ToolCalls` has been implemented.\n\n### Summary of Changes\n- Added helper function `canonicalize_args` in [tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-ygayaocd/repo/dspy/adapters/types/tool.py#L259-L267) which recursively sorts dict keys, converts tuples to lists, trims whitespace on strings, and leaves other types (numbers, booleans, etc.) unchanged.\n- Added `fingerprint: str` and `id: str` fields as read-only (frozen) fields on `ToolCalls.ToolCall`.\n- In `ToolCalls.ToolCall.__init__`, computed the fingerprint at creation time using `sha256(json.dumps({\"args\": canonicalize_args(self.args), \"name\": self.name}, sort_keys=True, separators=(\",\", \":\")))`. The short `id` is set to the first 8 characters of the hex digest.\n- Added unit tests in [test_tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-ygayaocd/repo/tests/adapters/test_tool.py#L462-L516) verifying key order invariance, whitespace trimming, tuple-to-list handling, type preservation, immutability, and integration with `ToolCalls.from_dict_list`.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

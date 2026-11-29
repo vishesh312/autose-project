@@ -1,0 +1,35 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..96df9f0 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -68,3 +68,8 @@ email = Regex(
+ isbn = Regex(
+     r"(?:ISBN(?:-1[03])?:? )?(?=[0-9X]{10}$|(?=(?:[0-9]+[- ]){3})[- 0-9X]{13}$|97[89][0-9]{10}$|(?=(?:[0-9]+[- ]){4})[- 0-9]{17}$)(?:97[89][- ]?)?[0-9]{1,5}[- ]?[0-9]+[- ]?[0-9]+[- ]?[0-9X]"
+ )
++
++# MAC address (colon or hyphen-separated)
++mac_address = Regex(
++    r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|(?:[0-9a-fA-F]{2}-){5}[0-9a-fA-F]{2}"
++)
+diff --git a/tests/types/test_custom_types.py b/tests/types/test_custom_types.py
+index 691b681..ea607ba 100644
+--- a/tests/types/test_custom_types.py
++++ b/tests/types/test_custom_types.py
+@@ -61,6 +61,17 @@ from outlines.types.dsl import to_regex
+         (types.paragraph, "One sentence. Two sentences.\n\n", True),
+         (types.paragraph, "One sentence. invalid sentence.", False),
+         (types.paragraph, "One sentence. Invalid sentence\n", False),
++        (types.mac_address, "01:23:45:67:89:AB", True),
++        (types.mac_address, "01:23:45:67:89:ab", True),
++        (types.mac_address, "cd-ef-01-23-45-67", True),
++        (types.mac_address, "CD-EF-01-23-45-67", True),
++        (types.mac_address, "01:23:45:67:89:ab:cd", False),
++        (types.mac_address, "01:23:45:67:89", False),
++        (types.mac_address, "01:23:45:67:89:AG", False),
++        (types.mac_address, "01:23:45:67:89-AB", False),
++        (types.mac_address, "01-23-45-67-89:AB", False),
++        (types.mac_address, "0123.4567.89ab", False),
++        (types.mac_address, "invalid", False),
+     ],
+ )
+ def test_type_regex(custom_type, test_string, should_match):

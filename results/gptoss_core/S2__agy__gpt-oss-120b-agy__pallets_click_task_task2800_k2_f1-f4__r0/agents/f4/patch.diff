@@ -1,0 +1,57 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..b21c12a 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -7,6 +7,7 @@ import inspect
+ import os
+ import sys
+ import typing as t
++import threading
+ from collections import abc
+ from collections import Counter
+ from contextlib import AbstractContextManager
+@@ -280,6 +281,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -426,6 +428,13 @@ class Context:
+ 
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
++        # Validate and store cleanup timeout
++        if cleanup_timeout is not None:
++            if not isinstance(cleanup_timeout, (int, float)):
++                raise ValueError("cleanup_timeout must be a number")
++            if cleanup_timeout <= 0:
++                raise ValueError("cleanup_timeout must be > 0")
++        self.cleanup_timeout: float | None = cleanup_timeout
+ 
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+@@ -607,7 +616,21 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
+-        self._exit_stack.close()
++        timeout = getattr(self, "cleanup_timeout", None)
++        if timeout is not None:
++            def _run():
++                self._exit_stack.close()
++            thread = threading.Thread(target=_run)
++            thread.start()
++            thread.join(timeout)
++            if thread.is_alive():
++                import warnings
++                warnings.warn(
++                    f"Context cleanup timed out after {timeout} seconds",
++                    RuntimeWarning,
++                )
++        else:
++            self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 

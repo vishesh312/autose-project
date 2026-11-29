@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import ModelSpec, Usage
-from . import meter
+from . import agy_accounts, meter
 from .harnesses.base import Harness, ParsedRun, RunOptions, looks_like_question
 from .prompts import render
 from .sandbox import Container
@@ -106,14 +106,24 @@ def service_error(parsed: ParsedRun, r) -> str | None:
     return tail if _CONN.search(tail) else None
 
 
+def _sleep_wall(seconds: float) -> None:
+    """Sleep by the wall clock: time.sleep stops counting while a Mac sleeps, which made quota waits overrun the
+    reset time by however long the laptop slept."""
+    end = time.time() + seconds
+    for _ in range(int(seconds // 30) + 2):  # bounded: never loops forever if the clock is mocked in tests
+        left = end - time.time()
+        if left <= 0:
+            break
+        time.sleep(min(left, 30))
+
+
 def infra_wait_s(error: str | None, retry_no: int) -> int | None:
     """Seconds to wait if `error` is a retryable service problem (quota, capacity, rate limit), else None."""
     if not error or not _INFRA.search(error) or _CONTEXT.search(error):
         return None
-    m = re.search(r"[Rr]esets? in (?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", error)
-    if m and any(m.groups()):
-        h, mi, se = (int(x or 0) for x in m.groups())
-        return min(h * 3600 + mi * 60 + se + 30, 7200)
+    reset = agy_accounts.reset_seconds(error)
+    if reset is not None:
+        return min(reset + 30, 7200)
     return min(60 * retry_no, 300)
 
 
@@ -234,7 +244,7 @@ def run_agent(
             )
             rec.usage_failed_attempts = rec.usage_failed_attempts + delta
             rec.infra_wait_s += wait
-            time.sleep(wait)
+            _sleep_wall(wait)
             deadline += wait
             current_prompt = (render("nudge", reason="a temporary service error interrupted you", repo=c.repo)
                               if session else prompt)

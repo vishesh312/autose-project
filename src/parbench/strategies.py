@@ -10,6 +10,14 @@
 
   @template  overrides the prompt template, e.g. S4@harness_native_worktrees, S4@harness_native_encourage
              (S3@oracle: gold files as the plan; S3@planonly: run the planner, execute only plans with >1 group)
+             Barebones S3 variants (2026-11-29):
+             S3@lead    one session, subagents available; the prompt suggests delegating independent tasks
+             S3@assisted  same, with a step-by-step playbook (plan, split, delegate in worktrees, merge, verify)
+             S3@force   same, minimal prompt that requires one subagent per task
+             S3@workflow  a lead plans branches + contracts + per-branch instructions -> branches run in parallel
+                        with that brief -> the merge agent combines them
+             S3@split   a planner assigns tasks to 1..k branches; branches run in parallel; merged (mode `agent`)
+             (S2 with merge mode `agent` is the "every task on its own branch" counterpart)
   +extra     appends a prompt snippet, e.g. S2+plan_first
 """
 
@@ -233,6 +241,14 @@ def _merge_stage(ctx: RunContext, res: StrategyResult, branches: list[tuple[str,
         pairs = pairwise_conflicts(c, base, names)
         modes = {}
         for mode in ctx.cfg.merge.modes:
+            if mode == "agent":  # fully LLM-driven merge of the branches (no git merge first)
+                rec, final, info = _agent_merge(ctx, c, base, patches, merge_dir)
+                if rec is not None:
+                    res.agents.append(rec)
+                res.finals[mode] = final
+                modes[mode] = info
+                continue
+
             def resolver(cc, files, fids, log_dir, _mode=mode):
                 involved = [f for f in feats]  # resolver sees all bundle tasks (it must keep everything working)
                 rec = run_agent(
@@ -261,6 +277,33 @@ def _merge_stage(ctx: RunContext, res: StrategyResult, branches: list[tuple[str,
     return res
 
 
+
+
+def _agent_merge(ctx: RunContext, c, base: str, patches, merge_dir: Path):
+    """Merge mode `agent`: one agent (same harness + model) gets the branches and their diffs (and, in S3@workflow,
+    the lead's contracts), builds the merged tree itself with whatever git commands or edits it likes, then checks
+    and fixes it. Branches are already set up (_branch_setup)."""
+    c.exec("git merge --abort 2>/dev/null; git reset -q --hard && git clean -fdq")
+    c.sh(f"git checkout -q -B _merge_agent {base}")
+    live = [(n, p) for n, _, p in patches if p.strip()]
+    if len(live) <= 1:  # nothing to merge: take the one non-empty branch as is
+        for n, _, p in patches:
+            if p.strip():
+                c.sh(f"git merge -q --ff-only {n}")
+        final = c.diff_against(base, exclude=ctx.harness.repo_artifacts)
+        return None, final, {"lost_features": [], "steps": [], "resolver_agents": [], "agent": None}
+    log_dir = merge_dir / "merge_agent"
+    contracts = getattr(ctx, "_s3_info", {}).get("contracts") or ""  # set by S3@workflow
+    rec = run_agent(c, ctx.harness, ctx.model, prompts.merge_agent(ctx.bundle.features, live, repo=c.repo,
+                                                                   contracts=contracts),
+                    _opts(ctx, False), log_dir, agent_id="merge_agent", role="resolver",
+                    feature_ids=ctx.bundle.feature_ids, max_nudges=ctx.cfg.max_nudges, base_sha=base)
+    final = c.diff_against(base, exclude=ctx.harness.repo_artifacts)
+    markers = c.exec("git grep -lE '^(<<<<<<<|>>>>>>>)( |$)' -- . 2>/dev/null").stdout.split()
+    merge_dir.mkdir(parents=True, exist_ok=True)
+    (merge_dir / "agent.diff").write_text(final)
+    return rec, final, {"lost_features": [], "steps": [], "resolver_agents": [rec.agent_id],
+                        "conflict_markers_left": markers}
 
 
 # ----------------------------------------------------------------- S3: plan, then schedule
@@ -476,6 +519,236 @@ def run_s3(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
     return _merge_stage(ctx, res, branches)
 
 
+# ----------------------------------------------------------------- S3 v3: barebones variants (2026-11-29)
+def parse_groups(text: str, fids: list[int]) -> list[list[int]]:
+    """S3@split planner answer -> groups of feature ids. Tasks the plan leaves out get a group of their own;
+    a task named twice stays in its first group. Raises ValueError without a usable {"groups": [...]} JSON."""
+    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    if not blocks:
+        i, j = text.find("{"), text.rfind("}")
+        blocks = [text[i:j + 1]] if 0 <= i < j else []
+    for b in reversed(blocks):
+        try:
+            plan = json.loads(b)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(plan, dict) and isinstance(plan.get("groups"), list):
+            break
+    else:
+        raise ValueError("no plan JSON with a 'groups' list")
+    seen, groups = set(), []
+    for g in plan["groups"]:
+        ids = []
+        for t in (g if isinstance(g, list) else [g]):
+            m = re.search(r"\d+", str(t))
+            fid = int(m.group()) if m else None
+            if fid not in fids:
+                raise ValueError(f"unknown task id {t!r}")
+            if fid not in seen:
+                seen.add(fid)
+                ids.append(fid)
+        if ids:
+            groups.append(sorted(ids, key=fids.index))
+    groups += [[f] for f in fids if f not in seen]
+    return groups
+
+
+def run_s3_split(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
+    """S3@split: a planner assigns the tasks to 1..k branches (it chooses how many); each branch is one agent
+    session on its own workspace, the branches run in parallel, then they are merged (the `agent` merge mode
+    is the intended one; the other configured modes are measured too)."""
+    order = ctx.bundle.feature_ids
+    feats = {f.fid: f for f in ctx.bundle.features}
+    info: dict = {"variant": spec.template, "fallback": False}
+    t_plan = time.time()
+    c, base = _container(ctx, "S3-planner")
+    try:
+        opts = RunOptions(subagents=False, max_turns=ctx.cfg.max_turns, timeout_s=ctx.cfg.agent_timeout_s,
+                          read_only=True)
+
+        def problem(text):
+            try:
+                parse_groups(text, order)
+                return None
+            except ValueError as e:
+                return f"your last message did not contain the plan JSON ({e})"
+
+        rec = run_agent(c, ctx.harness, ctx.model, prompts.s3_split(ctx.bundle.features, repo=c.repo),
+                        opts, ctx.run_dir / "agents" / "planner", agent_id="planner", role="planner",
+                        feature_ids=order, max_nudges=ctx.cfg.max_nudges + 1, base_sha=None, check_final=problem,
+                        nudge_template="nudge_planner")
+        info["planner_edited"] = bool(c.diff_against(base, exclude=ctx.harness.repo_artifacts).strip())
+    finally:
+        if not _keep():
+            c.remove()
+    raw = _plan_text(ctx, rec)
+    (ctx.run_dir / "agents" / "planner" / "plan_raw.txt").write_text(raw)
+    try:
+        groups = parse_groups(raw, order)
+    except ValueError as e:
+        info.update(fallback=True, fallback_reason=str(e))
+        groups = [order]  # no usable plan: one branch with every task (= S1)
+    info["groups"] = [[f"f{f}" for f in g] for g in groups]
+    info["plan_s"] = time.time() - t_plan
+
+    res = StrategyResult(s3=info)
+    res.agents.append(rec)
+    t0 = time.time()
+    with ThreadPoolExecutor(len(groups)) as ex:
+        futs = [ex.submit(_container, ctx, "S3-branch") for _ in groups]
+    if any(f.exception() for f in futs):
+        for f in futs:
+            if not f.exception():
+                f.result()[0].remove()
+        next(f for f in futs if f.exception()).result()
+    boxes = [f.result() for f in futs]
+    res.setup_s = time.time() - t0
+    res.t_start = t_plan  # planning is part of S3's time
+
+    def branch(i):
+        (cc, bb), g = boxes[i], groups[i]
+        name = "b" + "-".join(str(f) for f in g)
+        prompt = (prompts.single_task(feats[g[0]], extra=spec.extras, repo=cc.repo) if len(g) == 1 else
+                  prompts.multi_task([feats[f] for f in g], extra=spec.extras, repo=cc.repo))
+        r = _agent(ctx, cc, bb, prompt, agent_id=name, role="worker", fids=g)
+        return name, r, _collect(ctx, cc, bb, r)
+
+    try:
+        with ThreadPoolExecutor(len(groups)) as ex:
+            outs = list(ex.map(branch, range(len(groups))))
+    finally:
+        if not _keep():
+            for cc, _ in boxes:
+                cc.remove()
+    branches = []
+    for g, (name, r, patch) in zip(groups, outs):
+        res.agents.append(r)
+        res.worker_patches.append((name, g, patch))
+        branches.append((name, g, patch))
+    if len(branches) == 1:
+        res.t_end = time.time()
+        res.finals["final"] = branches[0][2]
+        return res
+    return _merge_stage(ctx, res, branches)
+
+
+# ----------------------------------------------------------------- S3@workflow: lead plans, branches, merge agent
+def parse_contract_plan(text: str, fids: list[int]) -> tuple[str, list[tuple[list[int], str]]]:
+    """S3@workflow lead answer -> (contracts, [(task ids, instructions)]). Tasks the plan leaves out get a branch
+    of their own; a task named twice stays on its first branch. ValueError without usable JSON."""
+    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    if not blocks:
+        i, j = text.find("{"), text.rfind("}")
+        blocks = [text[i:j + 1]] if 0 <= i < j else []
+    for b in reversed(blocks):
+        try:
+            plan = json.loads(b)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(plan, dict) and isinstance(plan.get("branches"), list):
+            break
+    else:
+        raise ValueError("no plan JSON with a 'branches' list")
+    seen, out = set(), []
+    for br in plan["branches"]:
+        if not isinstance(br, dict):
+            continue
+        ids = []
+        for t in br.get("tasks") or []:
+            m = re.search(r"\d+", str(t))
+            fid = int(m.group()) if m else None
+            if fid not in fids:
+                raise ValueError(f"unknown task id {t!r}")
+            if fid not in seen:
+                seen.add(fid)
+                ids.append(fid)
+        if ids:
+            out.append((sorted(ids, key=fids.index), str(br.get("instructions") or "")))
+    out += [([f], "") for f in fids if f not in seen]
+    contracts = plan.get("contracts") or ""
+    return (contracts if isinstance(contracts, str) else json.dumps(contracts, indent=1)), out
+
+
+def run_s3_workflow(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
+    """S3@workflow: (a) a lead (read-only) decides the branches, the contracts between them and per-branch
+    instructions; (b) one agent per branch, in parallel, gets its tasks plus that brief; (c) the merge agent
+    combines the branches (merge mode `agent`; other configured modes are measured too). No scripted tests/fixes."""
+    order = ctx.bundle.feature_ids
+    feats = {f.fid: f for f in ctx.bundle.features}
+    info: dict = {"variant": "workflow", "fallback": False}
+    t_plan = time.time()
+    c, base = _container(ctx, "S3-lead")
+
+    def problem(text):
+        try:
+            parse_contract_plan(text, order)
+            return None
+        except ValueError as e:
+            return f"your last message did not contain the plan JSON ({e})"
+
+    try:
+        opts = RunOptions(subagents=False, max_turns=ctx.cfg.max_turns, timeout_s=ctx.cfg.agent_timeout_s,
+                          read_only=True)
+        lead = run_agent(c, ctx.harness, ctx.model, prompts.s3_contracts(ctx.bundle.features, repo=c.repo), opts,
+                         ctx.run_dir / "agents" / "planner", agent_id="planner", role="planner", feature_ids=order,
+                         max_nudges=ctx.cfg.max_nudges + 1, base_sha=None, check_final=problem,
+                         nudge_template="nudge_planner")
+        info["planner_edited"] = bool(c.diff_against(base, exclude=ctx.harness.repo_artifacts).strip())
+    finally:
+        if not _keep():
+            c.remove()
+    raw = _plan_text(ctx, lead)
+    (ctx.run_dir / "agents" / "planner" / "plan_raw.txt").write_text(raw)
+    try:
+        contracts, branches = parse_contract_plan(raw, order)
+    except ValueError as e:
+        info.update(fallback=True, fallback_reason=str(e))
+        contracts, branches = "", [([f], "") for f in order]  # no plan: one branch per task, no brief
+    info.update(groups=[[f"f{f}" for f in g] for g, _ in branches], contracts=contracts, plan_s=time.time() - t_plan)
+    ctx._s3_info = info  # the merge agent sees the contracts too
+
+    res = StrategyResult(s3=info)
+    res.agents.append(lead)
+    t0 = time.time()
+    with ThreadPoolExecutor(len(branches)) as ex:
+        futs = [ex.submit(_container, ctx, "S3-branch") for _ in branches]
+    if any(f.exception() for f in futs):
+        for f in futs:
+            if not f.exception():
+                f.result()[0].remove()
+        next(f for f in futs if f.exception()).result()
+    boxes = [f.result() for f in futs]
+    res.setup_s = time.time() - t0
+    res.t_start = t_plan
+
+    def work(i):
+        (cc, bb), (g, ins) = boxes[i], branches[i]
+        name = "b" + "-".join(str(f) for f in g)
+        prompt = (prompts.single_task(feats[g[0]], extra=spec.extras, repo=cc.repo) if len(g) == 1 else
+                  prompts.multi_task([feats[f] for f in g], extra=spec.extras, repo=cc.repo))
+        brief = prompts.s3_brief(contracts, ins, [b for j, b in enumerate(branches) if j != i])
+        if brief:
+            prompt += "\n## Plan from the lead\n\n" + brief + "\n"
+        r = _agent(ctx, cc, bb, prompt, agent_id=name, role="worker", fids=g)
+        return name, r, _collect(ctx, cc, bb, r)
+
+    try:
+        with ThreadPoolExecutor(len(branches)) as ex:
+            outs = list(ex.map(work, range(len(branches))))
+    finally:
+        if not _keep():
+            for cc, _ in boxes:
+                cc.remove()
+    for (g, _), (name, r, patch) in zip(branches, outs):
+        res.agents.append(r)
+        res.worker_patches.append((name, g, patch))
+    if len(outs) == 1:
+        res.t_end = time.time()
+        res.finals["final"] = outs[0][2]
+        return res
+    return _merge_stage(ctx, res, res.worker_patches)
+
+
 def run_strategy(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
     if spec.id == "S0":
         return run_s0(ctx, spec)
@@ -483,6 +756,15 @@ def run_strategy(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
         return run_single_session(ctx, spec, subagents=False, default_tmpl="multi_task")
     if spec.id == "S2":
         return run_s2(ctx, spec)
+    if spec.id == "S3" and spec.template in ("lead", "assisted", "force"):  # one session with subagents; lead: suggested,
+        # assisted: a step-by-step playbook (plan, split, delegate to worktrees, merge, verify);
+        # force: minimal prompt that requires one subagent per task
+        return run_single_session(ctx, StrategySpec("S3", f"s3_{spec.template}", spec.extras), subagents=True,
+                                  default_tmpl=f"s3_{spec.template}")
+    if spec.id == "S3" and spec.template == "workflow":
+        return run_s3_workflow(ctx, spec)
+    if spec.id == "S3" and spec.template == "split":
+        return run_s3_split(ctx, spec)
     if spec.id == "S3":
         return run_s3(ctx, spec)
     if spec.id == "S4":

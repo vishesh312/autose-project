@@ -1,0 +1,25 @@
+Traceback (most recent call last):
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 84, in one
+    execute_run(cfg, b, StrategySpec.parse(s), get_harness(h), models[m], r, run_dir)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 179, in execute_run
+    res = run_strategy(ctx, spec)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 756, in run_strategy
+    return run_single_session(ctx, spec, subagents=False, default_tmpl="multi_task")
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 151, in run_single_session
+    rec = _agent(ctx, c, base, prompt, agent_id="solo", role="solo", fids=ctx.bundle.feature_ids,
+                 subagents=subagents)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 118, in _agent
+    rec = run_agent(
+        c, ctx.harness, ctx.model, prompt, _opts(ctx, subagents), ctx.run_dir / "agents" / agent_id,
+        agent_id=agent_id, role=role, feature_ids=fids, max_nudges=ctx.cfg.max_nudges, base_sha=base,
+    )
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/agent_runner.py", line 166, in run_agent
+    r = c.exec(
+        cmd,
+    ...<3 lines>...
+        stderr_path=log_dir / f"attempt{i}.stderr.log",
+    )
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/sandbox.py", line 351, in exec
+    raise RuntimeError("parbench was stopped while this host process ran")
+RuntimeError: parbench was stopped while this host process ran

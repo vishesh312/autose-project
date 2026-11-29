@@ -1,0 +1,123 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..533fa30f 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -255,6 +255,118 @@ class Tool(Type):
+ 
+ 
+ class ToolCalls(Type):
++    class ToolCall(BaseModel):
++        name: str
++        args: dict[str, Any]
++        fingerprint: str | None = None
++        id: str | None = None
++
++    tool_calls: list[ToolCall]
++
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize various LM output formats for tool calls.
++
++        Returns one of:
++        - dict with a "tool_calls" key containing a list of dicts
++        - a single dict with "name"/"args"
++        - a list of such dicts
++        - a JSON string parsed into above structures
++        - original string if parsing fails
++        """
++        import json
++        # Helper to recursively process parsed JSON objects
++        def _process(obj: Any) -> Any:
++            if isinstance(obj, dict):
++                if "tool_calls" in obj and isinstance(obj["tool_calls"], list):
++                    return {"tool_calls": obj["tool_calls"]}
++                if "name" in obj and "args" in obj:
++                    # Single object format
++                    return {"tool_calls": [obj]}
++                # Unexpected dict, return as‑is
++                return obj
++            if isinstance(obj, list):
++                # List of tool call dicts
++                if all(isinstance(item, dict) and "name" in item and "args" in item for item in obj):
++                    return {"tool_calls": obj}
++                return obj
++            # Primitive types – return unchanged
++            return obj
++        # If already a Python object, process directly
++        if not isinstance(data, str):
++            return _process(data)
++        # Try to parse JSON string
++        try:
++            parsed = json.loads(data)
++        except Exception:
++            return data  # Return original string if not valid JSON
++        return _process(parsed)
++
++    @classmethod
++    def _canonicalize_args(cls, args: Any) -> Any:
++        """Recursively sort dict keys, convert tuples to lists, and trim strings.
++        """
++        if isinstance(args, dict):
++            return {k: cls._canonicalize_args(v) for k, v in sorted(args.items())}
++        if isinstance(args, (list, tuple)):
++            return [cls._canonicalize_args(v) for v in args]
++        if isinstance(args, str):
++            return args.strip()
++        return args
++
++    @classmethod
++    def _compute_fingerprint(cls, name: str, args: dict[str, Any]) -> tuple[str, str]:
++        import hashlib, json
++        canonical_args = cls._canonicalize_args(args)
++        canonical_obj = {"name": name, "args": canonical_args}
++        serialized = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++        fp = hashlib.sha256(serialized.encode()).hexdigest()
++        return fp, fp[:8]
++
++    @classmethod
++    def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
++        """Convert a list of dictionaries to a ToolCalls instance.
++
++        Args:
++            dict_list: A list of dictionaries, where each dictionary should have 'name' and 'args' keys.
++
++        Returns:
++            A ToolCalls instance.
++        """
++        tool_calls = []
++        for item in tool_calls_dicts:
++            tc = cls.ToolCall(**item)
++            # Compute fingerprint and short id
++            fp, short_id = cls._compute_fingerprint(tc.name, tc.args)
++            tc.fingerprint = fp
++            tc.id = short_id
++            tool_calls.append(tc)
++        return cls(tool_calls=tool_calls)
++
++    @classmethod
++    def description(cls) -> str:
++        return (
++            "Tool calls information, including the name of the tools and the arguments to be passed to it. "
++            "Arguments must be provided in JSON format."
++        )
++
++    def format(self) -> list[dict[str, Any]]:
++        # The tool_call field is compatible with OpenAI's tool calls schema.
++        return [
++            {
++                "type": "tool_calls",
++                "tool_calls": [
++                    {
++                        "type": "function",
++                        "function": {
++                            "name": tool_call.name,
++                            "arguments": tool_call.args,
++                        },
++                    }
++                    for tool_call in self.tool_calls
++                ],
++            }
++        ]
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]

@@ -1,0 +1,210 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..c1dfe3e6 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,13 @@
++import ast
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import json_repair
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,13 +258,190 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize_tool_args(args: Any) -> Any:
++    """Canonicalize tool arguments recursively.
++
++    - Sort keys in args recursively.
++    - Convert tuples to lists for consistency.
++    - Ensure numeric and boolean values remain as proper Python types.
++    - Strip leading/trailing whitespace from string values.
++    - Leave semantics unchanged (no type coercion beyond trimming strings).
++    """
++    if isinstance(args, dict):
++        return {str(k): _canonicalize_tool_args(v) for k, v in sorted(args.items(), key=lambda item: str(item[0]))}
++    elif isinstance(args, (list, tuple)):
++        return [_canonicalize_tool_args(item) for item in args]
++    elif isinstance(args, str):
++        return args.strip()
++    elif isinstance(args, bool):
++        return args
++    elif isinstance(args, (int, float)):
++        return args
++    else:
++        return args
++
++
++def _compute_tool_call_fingerprint(name: str, args: dict[str, Any]) -> tuple[str, str]:
++    """Compute SHA-256 fingerprint and 8-character ID for a tool call."""
++    canonical_args = _canonicalize_tool_args(args)
++    payload = {"name": name, "args": canonical_args}
++    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
++    fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++    return fingerprint, fingerprint[:8]
++
++
++def _extract_ast_literal(node: ast.AST) -> Any:
++    """Extract literal value from an AST node safely."""
++    if isinstance(node, ast.Constant):
++        return node.value
++    elif isinstance(node, ast.Dict):
++        result = {}
++        for k, v in zip(node.keys, node.values):
++            if k is None:
++                raise ValueError("Dict unpacking is not allowed.")
++            key_val = _extract_ast_literal(k)
++            result[key_val] = _extract_ast_literal(v)
++        return result
++    elif isinstance(node, (ast.List, ast.Tuple)):
++        return [_extract_ast_literal(elt) for elt in node.elts]
++    elif isinstance(node, ast.UnaryOp):
++        operand_val = _extract_ast_literal(node.operand)
++        if isinstance(operand_val, (int, float)) and not isinstance(operand_val, bool):
++            if isinstance(node.op, ast.USub):
++                return -operand_val
++            elif isinstance(node.op, ast.UAdd):
++                return +operand_val
++        raise ValueError("Only literal values are allowed.")
++    else:
++        raise ValueError("Only literal values are allowed.")
++
++
++def _extract_callee_name(func_node: ast.AST) -> str:
++    """Extract function name from an AST call node."""
++    if isinstance(func_node, ast.Name):
++        return func_node.id
++    elif isinstance(func_node, ast.Attribute):
++        curr = func_node.value
++        while isinstance(curr, ast.Attribute):
++            curr = curr.value
++        if isinstance(curr, ast.Name):
++            return func_node.attr
++    raise ValueError("Only simple function names or attribute accesses are supported as tool names.")
++
++
++def parse_python_calls(text: str) -> dict[str, Any]:
++    """Accept a single or multiple Python-style function calls in a string and normalize them.
++
++    Returns calls in source order as `{"tool_calls": [{"name": ..., "args": {...}}]}`.
++    """
++    try:
++        tree = ast.parse(text.strip(), mode="exec")
++    except Exception as e:
++        raise ValueError(f"Failed to parse python calls: {e}") from e
++
++    if not tree.body:
++        raise ValueError("No call expressions found in input.")
++
++    calls = []
++    for stmt in tree.body:
++        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
++            raise ValueError("Only top-level call expressions are allowed.")
++        call_node = stmt.value
++        name = _extract_callee_name(call_node.func)
++        if call_node.args:
++            raise ValueError("Only keyword arguments supported; found positional.")
++        args = {}
++        for kw in call_node.keywords:
++            if kw.arg is None:
++                raise ValueError("Only keyword arguments supported; found positional.")
++            args[kw.arg] = _extract_ast_literal(kw.value)
++        calls.append({"name": name, "args": args})
++
++    return {"tool_calls": calls}
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            fp, short_id = _compute_tool_call_fingerprint(self.name, self.args)
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", short_id)
++
++        def __setattr__(self, name: str, value: Any) -> None:
++            if name in ("fingerprint", "id") and getattr(self, name, None):
++                raise AttributeError(f"{name} is read-only")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 
++    def __init__(self, *args: Any, **kwargs: Any):
++        if args and not kwargs and len(args) == 1:
++            data = args[0]
++            if isinstance(data, ToolCalls):
++                super().__init__(tool_calls=data.tool_calls)
++                return
++            elif isinstance(data, list):
++                super().__init__(tool_calls=data)
++                return
++            elif isinstance(data, dict):
++                super().__init__(**data)
++                return
++        super().__init__(*args, **kwargs)
++
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        if isinstance(data, str):
++            # Check if it is a python call string
++            try:
++                parsed_calls = parse_python_calls(data)
++                return cls.validate_input(parsed_calls)
++            except Exception:
++                pass
++
++            # Check if it is a plain JSON string (or JSON with minor syntax fixes)
++            parsed_json = None
++            try:
++                val = json.loads(data)
++                if isinstance(val, (dict, list)):
++                    parsed_json = val
++            except Exception:
++                pass
++
++            if parsed_json is None:
++                try:
++                    val = json_repair.loads(data)
++                    if isinstance(val, (dict, list)):
++                        parsed_json = val
++                except Exception:
++                    pass
++
++            if parsed_json is not None:
++                return cls.validate_input(parsed_json)
++
++            # For non-JSON strings that cannot be parsed, return original string unchanged
++            return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        if isinstance(data, list):
++            if all(isinstance(item, dict) and "name" in item and "args" in item for item in data):
++                return {"tool_calls": data}
++            return data
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.

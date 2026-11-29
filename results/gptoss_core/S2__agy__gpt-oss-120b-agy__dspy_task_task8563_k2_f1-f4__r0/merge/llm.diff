@@ -1,0 +1,161 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..2e0d6624 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
++import json
++import hashlib
+ import inspect
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -181,6 +183,43 @@ class Tool(Type):
+                     "You are calling `__call__` on an async tool, please use `acall` instead or set "
+                     "`allow_async=True` to run the async tool in sync mode."
+                 )
++
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize various LM output formats for tool calls.
++        Acceptable inputs:
++        - dict with key "tool_calls" mapping to a list of {"name": ..., "args": ...}
++        - dict with "name" and "args" (single call) -> wrap into list
++        - list of such dicts -> wrap into dict with "tool_calls"
++        - JSON string representing any of the above -> parse
++        - Any other string -> return unchanged
++        """
++        import json
++        # If already a ToolCalls instance, return dict representation
++        if isinstance(data, cls):
++            return {"tool_calls": [{"name": tc.name, "args": tc.args} for tc in data.tool_calls]}
++        # If it's a string, try to parse JSON
++        if isinstance(data, str):
++            try:
++                parsed = json.loads(data)
++            except Exception:
++                return data  # return raw string if not JSON
++            data = parsed
++        # If it's a dict
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            raise ValueError(f"Invalid dict format for ToolCalls: {data}")
++        # If it's a list
++        if isinstance(data, list):
++            for item in data:
++                if not (isinstance(item, dict) and "name" in item and "args" in item):
++                    raise ValueError(f"Invalid list element for ToolCalls: {item}")
++            return {"tool_calls": data}
++        raise ValueError(f"Unsupported type for ToolCalls input: {type(data)}")
+         return result
+ 
+     @with_callbacks
+@@ -254,10 +293,38 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize(value: Any) -> Any:
++    """Recursively canonicalize arguments for fingerprinting.
++    - Sort dict keys.
++    - Convert tuples to lists.
++    - Strip whitespace from strings.
++    - Preserve numeric and boolean types.
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize(value[k]) for k in sorted(value)}
++    if isinstance(value, (list, tuple)):
++        return [_canonicalize(v) for v in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        @model_validator(mode='after')
++        def set_fingerprint(self) -> "ToolCall":
++            canonical_args = _canonicalize(self.args)
++            obj = {"name": self.name, "args": canonical_args}
++            json_repr = json.dumps(obj, sort_keys=True, separators=(",", ":"))
++            fp = hashlib.sha256(json_repr.encode("utf-8")).hexdigest()
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", fp[:8])
++            return self
+ 
+     tool_calls: list[ToolCall]
+ 
+@@ -270,16 +337,6 @@ class ToolCalls(Type):
+ 
+         Returns:
+             A ToolCalls instance.
+-
+-        Example:
+-
+-            ```python
+-            tool_calls_dict = [
+-                {"name": "search", "args": {"query": "hello"}},
+-                {"name": "translate", "args": {"text": "world"}}
+-            ]
+-            tool_calls = ToolCalls.from_dict_list(tool_calls_dict)
+-            ```
+         """
+         tool_calls = [cls.ToolCall(**item) for item in tool_calls_dicts]
+         return cls(tool_calls=tool_calls)
+@@ -291,6 +348,43 @@ class ToolCalls(Type):
+             "Arguments must be provided in JSON format."
+         )
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize various LM output formats for tool calls.
++        Acceptable inputs:
++        - dict with key "tool_calls" mapping to a list of {"name": ..., "args": ...}
++        - dict with "name" and "args" (single call) -> wrap into list
++        - list of such dicts -> wrap into dict with "tool_calls"
++        - JSON string representing any of the above -> parse
++        - Any other string -> return unchanged
++        """
++        import json
++        # If already a ToolCalls instance, return dict representation
++        if isinstance(data, cls):
++            return {"tool_calls": [{"name": tc.name, "args": tc.args} for tc in data.tool_calls]}
++        # If it's a string, try to parse JSON
++        if isinstance(data, str):
++            try:
++                parsed = json.loads(data)
++            except Exception:
++                return data  # return raw string if not JSON
++            data = parsed
++        # If it's a dict
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            raise ValueError(f"Invalid dict format for ToolCalls: {data}")
++        # If it's a list
++        if isinstance(data, list):
++            for item in data:
++                if not (isinstance(item, dict) and "name" in item and "args" in item):
++                    raise ValueError(f"Invalid list element for ToolCalls: {item}")
++            return {"tool_calls": data}
++        raise ValueError(f"Unsupported type for ToolCalls input: {type(data)}")
++
+     def format(self) -> list[dict[str, Any]]:
+         # The tool_call field is compatible with OpenAI's tool calls schema.
+         return [
