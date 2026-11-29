@@ -1,0 +1,45 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..34b0404 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,9 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++        return_repeated_pattern: bool = False,
++    ) -> list[int] | list[list[int]] | tuple[list[int], dict[tuple[int, int], int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -120,6 +122,29 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
++        if chunk_size is not None and chunk_size > 0:
++            chunks = [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
++            return [
++                self._encode_with_special_checks(chunk, allowed_special)
++                for chunk in chunks
++            ]
++
++        if return_repeated_pattern:
++            tokens = self._encode_with_special_checks(text, allowed_special)
++            pair_counts: dict[tuple[int, int], int] = {}
++            for a, b in zip(tokens, tokens[1:]):
++                pair = (a, b)
++                pair_counts[pair] = pair_counts.get(pair, 0) + 1
++            top_pairs = dict(
++                sorted(pair_counts.items(), key=lambda kv: kv[1], reverse=True)[:3]
++            )
++            return tokens, top_pairs
++
++        return self._encode_with_special_checks(text, allowed_special)
++
++    def _encode_with_special_checks(
++        self, text: str, allowed_special: set[str]
++    ) -> list[int]:
+         try:
+             return self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
