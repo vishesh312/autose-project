@@ -1,0 +1,19 @@
+
+
+Both tasks target `src/jinja2/loaders.py`. I verified the file: it contains `BaseLoader`, `FileSystemLoader`, `PackageLoader`, `DictLoader`, `FunctionLoader`, `PrefixLoader`, `ChoiceLoader`, and `ModuleLoader`. The package `__init__.py` re-exports loader classes by name, but neither task adds new public symbols (only constructor params and methods), so no glue file changes are needed.
+
+- **f6**: each loader's `__init__` gains `path_transform`; each loader's `get_source` (and `load` for composites) applies it before resolution.
+- **f10**: `BaseLoader` gains `add_alias`/`remove_alias` plus alias resolution in `get_source`, inherited by all subclasses.
+
+```json
+{
+  "tasks": [
+    {"id": "f6", "files": [
+      {"path": "src/jinja2/loaders.py", "functions": ["BaseLoader.__init__", "BaseLoader.get_source", "FileSystemLoader.__init__", "FileSystemLoader.get_source", "PackageLoader.__init__", "PackageLoader.get_source", "DictLoader.__init__", "DictLoader.get_source", "FunctionLoader.__init__", "FunctionLoader.get_source", "PrefixLoader.__init__", "PrefixLoader.get_source", "PrefixLoader.load", "ChoiceLoader.__init__", "ChoiceLoader.get_source", "ChoiceLoader.load"], "confidence": "high"}
+    ]},
+    {"id": "f10", "files": [
+      {"path": "src/jinja2/loaders.py", "functions": ["BaseLoader.add_alias", "BaseLoader.remove_alias", "BaseLoader.get_source", "BaseLoader.load"], "confidence": "high"}
+    ]}
+  ]
+}
+```
