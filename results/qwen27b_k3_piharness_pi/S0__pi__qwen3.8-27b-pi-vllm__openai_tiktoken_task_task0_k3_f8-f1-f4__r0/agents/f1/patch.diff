@@ -1,0 +1,43 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..a860080 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,9 +82,13 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
++        max_tokens: int | None = None,
+     ) -> list[int]:
+         """Encodes a string into tokens.
+ 
++        If `max_tokens` is provided, the number of tokens produced is checked against it and
++        a ValueError is raised if the limit would be exceeded.
++
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+         such as fill-in-the-middle. So we want to be careful about accidentally encoding special
+         tokens, since they can be used to trick a model into doing something we don't want it to do.
+@@ -121,7 +125,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +134,14 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        if max_tokens is not None and len(tokens) > max_tokens:
++            raise ValueError(
++                f"Input produced {len(tokens)} tokens, which exceeds the maximum of {max_tokens} tokens. "
++                "Reduce the input size or increase max_tokens."
++            )
++        return tokens
+ 
+     def encode_to_numpy(
+         self,
