@@ -1,0 +1,67 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..195ede7 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,19 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++    ) -> list[int] | list[list[int]]:
++        """Encodes a string into tokens, optionally chunking the input.
++
++        If ``chunk_size`` is provided, the input ``text`` is split into
++        consecutive character chunks of that size (the final chunk may be
++        shorter). Each chunk is encoded separately using the same
++        ``allowed_special``/``disallowed_special`` handling, and a list of
++        token lists is returned – one list per chunk.
++
++        If ``chunk_size`` is ``None`` (default), the behaviour mirrors the
++        original implementation and a flat list of token IDs is returned.
++        """
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -120,17 +132,30 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
+-        try:
+-            return self._core_bpe.encode(text, allowed_special)
+-        except UnicodeEncodeError:
+-            # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+-            # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+-            # fixup for any surrogate pairs that may have sneaked their way into the text.
+-            # Technically, this introduces a place where encode + decode doesn't roundtrip a Python
+-            # string, but given that this is input we want to support, maybe that's okay.
+-            # Also we use errors="replace" to handle weird things like lone surrogates.
+-            text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++        if chunk_size is None:
++            try:
++                return self._core_bpe.encode(text, allowed_special)
++            except UnicodeEncodeError:
++                # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
++                # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
++                # fixup for any surrogate pairs that may have sneaked their way into the text.
++                # Technically, this introduces a place where encode + decode doesn't roundtrip a Python
++                # string, but given that this is input we want to support, maybe that's okay.
++                # Also we use errors="replace" to handle weird things like lone surrogates.
++                text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
++                return self._core_bpe.encode(text, allowed_special)
++        else:
++            # Chunking mode: split the text and encode each chunk separately.
++            token_chunks: list[list[int]] = []
++            for start in range(0, len(text), chunk_size):
++                chunk = text[start : start + chunk_size]
++                try:
++                    tokens = self._core_bpe.encode(chunk, allowed_special)
++                except UnicodeEncodeError:
++                    chunk = chunk.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
++                    tokens = self._core_bpe.encode(chunk, allowed_special)
++                token_chunks.append(tokens)
++            return token_chunks
+ 
+     def encode_to_numpy(
+         self,

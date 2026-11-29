@@ -1,0 +1,73 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..90ee10d1 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
++import json
++import hashlib
+ import inspect
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,10 +256,38 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize(value: Any) -> Any:
++    """Recursively canonicalize arguments for fingerprinting.
++    - Sort dict keys.
++    - Convert tuples to lists.
++    - Strip whitespace from strings.
++    - Preserve numeric and boolean types.
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize(value[k]) for k in sorted(value)}
++    if isinstance(value, (list, tuple)):
++        return [_canonicalize(v) for v in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        @model_validator(mode='after')
++        def set_fingerprint(self) -> "ToolCall":
++            canonical_args = _canonicalize(self.args)
++            obj = {"name": self.name, "args": canonical_args}
++            json_repr = json.dumps(obj, sort_keys=True, separators=(",", ":"))
++            fp = hashlib.sha256(json_repr.encode("utf-8")).hexdigest()
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", fp[:8])
++            return self
+ 
+     tool_calls: list[ToolCall]
+ 
+@@ -270,16 +300,6 @@ class ToolCalls(Type):
+ 
+         Returns:
+             A ToolCalls instance.
+-
+-        Example:
+-
+-            ```python
+-            tool_calls_dict = [
+-                {"name": "search", "args": {"query": "hello"}},
+-                {"name": "translate", "args": {"text": "world"}}
+-            ]
+-            tool_calls = ToolCalls.from_dict_list(tool_calls_dict)
+-            ```
+         """
+         tool_calls = [cls.ToolCall(**item) for item in tool_calls_dicts]
+         return cls(tool_calls=tool_calls)
