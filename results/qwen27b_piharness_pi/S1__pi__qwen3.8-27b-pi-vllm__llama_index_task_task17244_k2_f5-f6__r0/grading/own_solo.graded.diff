@@ -1,0 +1,58 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..9f30b32 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -55,6 +55,7 @@ class ImageBlock(BaseModel):
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
+     detail: str | None = None
++    encoding: Literal["base64", "raw"] = "base64"
+ 
+     @field_validator("url", mode="after")
+     @classmethod
+@@ -75,14 +76,42 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
+-        if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
+-            self.image_mimetype = guess.mime if guess else None
++        if self.encoding == "raw":
++            # keep the image as raw bytes; still try to resolve the mimetype
++            self.get_image_mimetype()
++            return self
+ 
+         self.image = base64.b64encode(self.image)
+ 
+         return self
+ 
++    def get_image_mimetype(self) -> str | None:
++        """Get the image's MIME type, lazily resolving and caching it.
++
++        If the MIME type is not already set, it is guessed using the
++        filetype library (only when raw image data is available) and
++        the result is cached on the block.
++
++        Returns:
++            The MIME type of the image, or None if it could not be determined.
++        """
++        if not self.image_mimetype:
++            if self.image is not None:
++                image_data = self.image
++                if self.encoding == "base64":
++                    # the image data is stored base64-encoded
++                    try:
++                        image_data = base64.b64decode(self.image)
++                    except Exception:
++                        image_data = self.image
++                guess = filetype.guess(image_data)
++                self.image_mimetype = guess.mime if guess else None
++            elif self.path is not None:
++                guess = filetype.guess(self.path.read_bytes())
++                self.image_mimetype = guess.mime if guess else None
++
++        return self.image_mimetype
++
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+         """Resolve an image such that PIL can read it.
+ 
