@@ -1,0 +1,27 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..bcf8a95 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -75,11 +75,20 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        image_data = self.image
++        try:
++            # Attempt to decode in case the image is already base64-encoded.
++            image_data = base64.b64decode(self.image, validate=True)
++        except Exception:
++            pass
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            guess = filetype.guess(image_data)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
++        if image_data == self.image:
++            # image was not base64-encoded, encode it
++            self.image = base64.b64encode(self.image)
+ 
+         return self
+ 

@@ -1,0 +1,969 @@
+{
+  "run": {
+    "experiment": "qwen27b_k3_piharness_pi",
+    "bundle": "llama_index_task/task17244/k3/f6-f1-f5",
+    "pool": "llama_index_task/task17244",
+    "k": 3,
+    "features": [
+      6,
+      1,
+      5
+    ],
+    "strategy": "S2",
+    "strategy_id": "S2",
+    "harness": "pi",
+    "model": "qwen3.8-27b-pi-vllm",
+    "repeat": 0,
+    "host": "pkgpu2",
+    "arch": "x86_64",
+    "started": 1795960697.6948168,
+    "sandbox": {
+      "mode": "host-none",
+      "network": "open",
+      "files": "open",
+      "level": "off",
+      "allow": [
+        "localhost:8002"
+      ],
+      "gold": "hidden (landlock): dataset, parbench checkout, other workspaces"
+    }
+  },
+  "valid": true,
+  "correctness": {
+    "primary": "llm",
+    "by_final": {
+      "naive": {
+        "task_pass_rate": 0.0,
+        "bundle_success": false,
+        "passed": [],
+        "lost_in_merge": [
+          1,
+          5
+        ]
+      },
+      "union": {
+        "task_pass_rate": 0.0,
+        "bundle_success": false,
+        "passed": [],
+        "lost_in_merge": [
+          1,
+          5
+        ]
+      },
+      "llm": {
+        "task_pass_rate": 0.6666666666666666,
+        "bundle_success": false,
+        "passed": [
+          1,
+          5
+        ],
+        "lost_in_merge": []
+      }
+    },
+    "own_pass": {
+      "6": false,
+      "1": true,
+      "5": true
+    }
+  },
+  "cost": {
+    "usage": {
+      "input": 318208,
+      "cached_input": 249312,
+      "cache_write": 0,
+      "output": 13582,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 37
+    },
+    "token_source": "proxy",
+    "usage_harness": {
+      "input": 318208,
+      "cached_input": 249312,
+      "cache_write": 0,
+      "output": 13582,
+      "reasoning": 0,
+      "cost_reported": 0.0,
+      "calls": 37
+    },
+    "usage_proxy": {
+      "input": 318208,
+      "cached_input": 249312,
+      "cache_write": 0,
+      "output": 13582,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 37
+    },
+    "usage_failed_attempts": {
+      "input": 0,
+      "cached_input": 0,
+      "cache_write": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 0
+    },
+    "cost_usd": 0.0358954,
+    "cost_reported_usd": null,
+    "cost_list_usd": 0.0358954,
+    "cost_per_solved_task": 0.0179477,
+    "coordination_tokens": 271314,
+    "coordination_overhead": 0.8177280810150999,
+    "wasted_tokens": 0,
+    "repeated_reads": [
+      "llama-index-core/llama_index/core/base/llms/types.py"
+    ]
+  },
+  "time": {
+    "wall_clock_s": 889.9279274940491,
+    "agents_wall_s": 113.39798426628113,
+    "merge_s": 776.529943227768,
+    "strategy_span_s": 894.0567665100098,
+    "agent_busy_s": 957.5633311271667,
+    "effective_parallelism": 1.076000990129136,
+    "container_setup_s": 5.767911434173584,
+    "grading_s": 417.9764769077301,
+    "nudges": 0,
+    "timeouts": 0
+  },
+  "merge": {
+    "pairwise": [
+      {
+        "a": "f6",
+        "b": "f1",
+        "conflict": true,
+        "files": [
+          "llama-index-core/llama_index/core/base/llms/types.py"
+        ]
+      },
+      {
+        "a": "f6",
+        "b": "f5",
+        "conflict": true,
+        "files": [
+          "llama-index-core/llama_index/core/base/llms/types.py"
+        ]
+      },
+      {
+        "a": "f1",
+        "b": "f5",
+        "conflict": true,
+        "files": [
+          "llama-index-core/llama_index/core/base/llms/types.py"
+        ]
+      }
+    ],
+    "conflict_rate": 1.0,
+    "overlap_lines": 2,
+    "modes": {
+      "naive": {
+        "lost_features": [
+          1,
+          5
+        ],
+        "steps": [
+          {
+            "branch": "f6",
+            "feature_ids": [
+              6
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "llama-index-core/llama_index/core/base/llms/types.py"
+            ],
+            "outcome": "skipped"
+          },
+          {
+            "branch": "f5",
+            "feature_ids": [
+              5
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "llama-index-core/llama_index/core/base/llms/types.py"
+            ],
+            "outcome": "skipped"
+          }
+        ],
+        "resolver_agents": []
+      },
+      "union": {
+        "lost_features": [],
+        "steps": [
+          {
+            "branch": "f6",
+            "feature_ids": [
+              6
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f5",
+            "feature_ids": [
+              5
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          }
+        ],
+        "resolver_agents": []
+      },
+      "llm": {
+        "lost_features": [],
+        "steps": [
+          {
+            "branch": "f6",
+            "feature_ids": [
+              6
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "llama-index-core/llama_index/core/base/llms/types.py"
+            ],
+            "outcome": "resolved"
+          },
+          {
+            "branch": "f5",
+            "feature_ids": [
+              5
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "llama-index-core/llama_index/core/base/llms/types.py"
+            ],
+            "outcome": "resolved"
+          }
+        ],
+        "resolver_agents": [
+          "resolver_f1",
+          "resolver_f5"
+        ]
+      }
+    }
+  },
+  "s3": null,
+  "agents": [
+    {
+      "agent_id": "f6",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        6
+      ],
+      "started": 1795960701.6873653,
+      "ended": 1795960737.940743,
+      "busy_s": 35.101253509521484,
+      "usage": {
+        "input": 11408,
+        "cached_input": 4704,
+        "cache_write": 0,
+        "output": 515,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 3
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 11408,
+        "cached_input": 4704,
+        "cache_write": 0,
+        "output": 515,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 3
+      },
+      "meter": {
+        "requests": 3,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 3
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0012953,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 1
+      },
+      "files_read": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "files_edited": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 4,
+      "patch_files": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795960701.6881516,
+          "ended": 1795960736.789405,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 11408,
+            "cached_input": 4704,
+            "cache_write": 0,
+            "output": 515,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 3
+          },
+          "num_turns": 3,
+          "session_id": "b6830dbc77034efc9740a370988fdd18",
+          "nudge_reason": null,
+          "final_text_tail": "Done. Added `encoding: str = \"base64\"` field to `ImageBlock` and made `image_to_base64` skip base64 encoding when `encoding == \"raw\"` (or anything other than `\"base64\"`), preserving existing default behavior.",
+          "error": null,
+          "proxy_usage": {
+            "input": 11408,
+            "cached_input": 4704,
+            "cache_write": 0,
+            "output": 515,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 3
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "f1",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        1
+      ],
+      "started": 1795960701.687151,
+      "ended": 1795960815.0851352,
+      "busy_s": 112.27645230293274,
+      "usage": {
+        "input": 34540,
+        "cached_input": 21952,
+        "cache_write": 0,
+        "output": 2035,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 7
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 34540,
+        "cached_input": 21952,
+        "cache_write": 0,
+        "output": 2035,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 7
+      },
+      "meter": {
+        "requests": 7,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 7
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0040645,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 4,
+        "shell": 1
+      },
+      "files_read": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "files_edited": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 13,
+      "patch_files": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795960701.6880205,
+          "ended": 1795960813.9644728,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 34540,
+            "cached_input": 21952,
+            "cache_write": 0,
+            "output": 2035,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 7
+          },
+          "num_turns": 7,
+          "session_id": "ab6a1864dc244d67b6374466bda671b6",
+          "nudge_reason": null,
+          "final_text_tail": "Behavior is correct:\n- Raw PNG \u2192 detected as `image/png`, encoded to base64\n- Already base64-encoded PNG \u2192 detected as `image/png` (previously would have been None due to double-encoding), left unchanged\n\nDone. The fix in `llama-index-core/llama_index/core/base/llms/types.py`'s `ImageBlock.image_to_base64` validator:\n\n1. Attempts `base64.b64decode(self.image, validate=True)` to detect if the input is already base64-encoded.\n2. Runs `filetype.guess` on the decoded bytes (if base64) or original bytes (if raw), so MIME detection works in both cases.\n3. Only base64-encodes the image if it wasn't already base64 (i.e., the decode attempt failed), avoiding double-encoding.",
+          "error": null,
+          "proxy_usage": {
+            "input": 34540,
+            "cached_input": 21952,
+            "cache_write": 0,
+            "output": 2035,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 7
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "f5",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        5
+      ],
+      "started": 1795960701.6876533,
+      "ended": 1795960745.222062,
+      "busy_s": 42.413959980010986,
+      "usage": {
+        "input": 11313,
+        "cached_input": 4704,
+        "cache_write": 0,
+        "output": 665,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 3
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 11313,
+        "cached_input": 4704,
+        "cache_write": 0,
+        "output": 665,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 3
+      },
+      "meter": {
+        "requests": 3,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 3
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0013308000000000003,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 1
+      },
+      "files_read": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "files_edited": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 24,
+      "patch_files": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795960701.6883242,
+          "ended": 1795960744.1022842,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 11313,
+            "cached_input": 4704,
+            "cache_write": 0,
+            "output": 665,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 3
+          },
+          "num_turns": 3,
+          "session_id": "080d45ac734c4fa6895e503599f2ac3d",
+          "nudge_reason": null,
+          "final_text_tail": "Wait \u2014 there's a subtlety: `image_to_base64` sets `self.image = base64.b64encode(self.image)`, so after the model validator, `self.image` is already base64 bytes. The `get_image_mimetype` should guess from raw image data. That's fine since the validator calls it before encoding. But if someone calls `get_image_mimetype` later after encoding, it would guess from base64 \u2014 but the mimetype would already be cached, so it returns early. Good.\n\nDone. The `get_image_mimetype()` method is added with lazy evaluation and caching, and `image_to_base64` now delegates to it.\n\n\nDone. Added `get_image_mimetype()` to `ImageBlock`:\n- Returns `image_mimetype` immediately if already set\n- Otherwise guesses from raw image bytes via `filetype` and caches the result\n- `image_to_base64` now delegates MIME resolution to it, keeping the encoding logic decoupled",
+          "error": null,
+          "proxy_usage": {
+            "input": 11313,
+            "cached_input": 4704,
+            "cache_write": 0,
+            "output": 665,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 3
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "resolver_f1",
+      "role": "resolver",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        1
+      ],
+      "started": 1795960826.384847,
+      "ended": 1795961516.1273637,
+      "busy_s": 689.6508345603943,
+      "usage": {
+        "input": 219273,
+        "cached_input": 186592,
+        "cache_write": 0,
+        "output": 8864,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 17
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 219273,
+        "cached_input": 186592,
+        "cache_write": 0,
+        "output": 8864,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 17
+      },
+      "meter": {
+        "requests": 17,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 17
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.024586500000000004,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 2,
+        "shell": 12,
+        "edit": 3
+      },
+      "files_read": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "files_edited": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 0,
+      "patch_files": [],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795960826.3851404,
+          "ended": 1795961516.035975,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 219273,
+            "cached_input": 186592,
+            "cache_write": 0,
+            "output": 8864,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 17
+          },
+          "num_turns": 17,
+          "session_id": "a2297f65b5e54104a7ae29b3b00ef47f",
+          "nudge_reason": null,
+          "final_text_tail": "All three tasks verified working. No conflict markers remain. Done.\n\nResolved. The merged `ImageBlock` in `llama-index-core/llama_index/core/base/llms/types.py` now combines all three features:\n\n1. **`encoding` field** (Task 1): kept `encoding: str = \"base64\"`; encoding only runs when `encoding == \"base64\"`.\n2. **No double-encoding + decoded-bytes MIME** (Task 2): the validator attempts `base64.b64decode(self.image, validate=True)`; if it succeeds the data was already base64 and is left untouched; MIME guessing runs on the decoded bytes.\n3. **`get_image_mimetype()`** (Task 3): new lazy accessor that caches the guessed MIME (also handling base64-encoded data internally); `image_to_base64` now calls it instead of doing inline guessing.\n\nEncode condition: `if self.encoding == \"base64\" and image_data == self.image:` \u2014 i.e., only base64-encode when the user wants base64 AND the input wasn't already base64. Verified with a runtime test covering raw/already-base64 input, MIME detection from decoded bytes, and lazy mimetype caching. No conflict markers remain; nothing else was changed.",
+          "error": null,
+          "proxy_usage": {
+            "input": 219273,
+            "cached_input": 186592,
+            "cache_write": 0,
+            "output": 8864,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 17
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "resolver_f5",
+      "role": "resolver",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        5
+      ],
+      "started": 1795961516.456473,
+      "ended": 1795961594.5910282,
+      "busy_s": 78.12083077430725,
+      "usage": {
+        "input": 41674,
+        "cached_input": 31360,
+        "cache_write": 0,
+        "output": 1503,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 7
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 41674,
+        "cached_input": 31360,
+        "cache_write": 0,
+        "output": 1503,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 7
+      },
+      "meter": {
+        "requests": 7,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 7
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0046183,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 2,
+        "edit": 2,
+        "shell": 2
+      },
+      "files_read": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "files_edited": [
+        "llama-index-core/llama_index/core/base/llms/types.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 0,
+      "patch_files": [],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795961516.456766,
+          "ended": 1795961594.5775967,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 41674,
+            "cached_input": 31360,
+            "cache_write": 0,
+            "output": 1503,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 7
+          },
+          "num_turns": 7,
+          "session_id": "86ab359aa875487a940fbe2b4ae9d0ea",
+          "nudge_reason": null,
+          "final_text_tail": "All conflicts resolved, file parses cleanly. All three features are present: `encoding` field with raw/base64 branching in `image_to_base64`, base64-detection before re-encoding, and the `get_image_mimetype()` lazy accessor with decoded-bytes MIME guessing.",
+          "error": null,
+          "proxy_usage": {
+            "input": 41674,
+            "cached_input": 31360,
+            "cache_write": 0,
+            "output": 1503,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 7
+          }
+        }
+      ],
+      "error": null
+    }
+  ],
+  "grades": {
+    "own_f6": {
+      "6": {
+        "fid": 6,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 13,
+        "tests_failed": 1,
+        "duration_s": 5.089779376983643,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/own_f6.f6.log"
+      }
+    },
+    "own_f1": {
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 13,
+        "tests_failed": 0,
+        "duration_s": 5.705160856246948,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/own_f1.f1.log"
+      }
+    },
+    "own_f5": {
+      "5": {
+        "fid": 5,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 13,
+        "tests_failed": 0,
+        "duration_s": 5.9970457553863525,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/own_f5.f5.log"
+      }
+    },
+    "naive": {
+      "6": {
+        "fid": 6,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 13,
+        "tests_failed": 1,
+        "duration_s": 5.606655120849609,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/naive.f6.log"
+      },
+      "5": {
+        "fid": 5,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 12,
+        "tests_failed": 1,
+        "duration_s": 122.81290936470032,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/naive.f5.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 12,
+        "tests_failed": 1,
+        "duration_s": 125.43423533439636,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/naive.f1.log"
+      }
+    },
+    "union": {
+      "6": {
+        "fid": 6,
+        "passed": false,
+        "exit_code": 4,
+        "tests_passed": 0,
+        "tests_failed": 0,
+        "duration_s": 4.433041334152222,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/union.f6.log"
+      },
+      "5": {
+        "fid": 5,
+        "passed": false,
+        "exit_code": 4,
+        "tests_passed": 0,
+        "tests_failed": 0,
+        "duration_s": 2.141584634780884,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/union.f5.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": false,
+        "exit_code": 4,
+        "tests_passed": 0,
+        "tests_failed": 0,
+        "duration_s": 4.431301832199097,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/union.f1.log"
+      }
+    },
+    "llm": {
+      "6": {
+        "fid": 6,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 13,
+        "tests_failed": 1,
+        "duration_s": 127.27784037590027,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/llm.f6.log"
+      },
+      "5": {
+        "fid": 5,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 13,
+        "tests_failed": 0,
+        "duration_s": 126.40264678001404,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/llm.f5.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 13,
+        "tests_failed": 0,
+        "duration_s": 5.750948190689087,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__llama_index_task_task17244_k3_f6-f1-f5__r0/grading/llm.f1.log"
+      }
+    }
+  }
+}
