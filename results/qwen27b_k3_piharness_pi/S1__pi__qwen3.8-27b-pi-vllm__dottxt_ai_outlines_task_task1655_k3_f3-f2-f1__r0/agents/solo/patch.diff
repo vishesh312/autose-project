@@ -1,0 +1,33 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..b7a5bef 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -48,11 +48,28 @@ char = Regex(r"\w")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
+ 
++# Number and identifier formats
++hex_str = Regex(r"(?:0x)?[0-9a-fA-F]+")
++
++_uuid4 = (
++    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-"
++    r"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
++)
++uuid4 = Regex(_uuid4)
++
++_ipv4_octet = r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
++ipv4 = Regex(f"{_ipv4_octet}\.({_ipv4_octet})\.({_ipv4_octet})\.({_ipv4_octet})")
++
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+ paragraph = Regex(rf"{sentence.pattern}(?:\s+{sentence.pattern})*\n+")
+ 
+ 
++# System-specific types
++octal_str = Regex(r"0o[0-7]+")
++binary_str = Regex(r"0b[01]+")
++
++
+ # The following regex is FRC 5322 compliant and was found at:
+ # https://emailregex.com/
+ email = Regex(
