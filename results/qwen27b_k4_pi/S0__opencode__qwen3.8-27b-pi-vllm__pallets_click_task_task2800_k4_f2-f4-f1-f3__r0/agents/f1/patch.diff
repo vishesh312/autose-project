@@ -1,0 +1,117 @@
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..efe05aa 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -4,6 +4,7 @@ import collections.abc as cabc
+ import os
+ import re
+ import typing as t
++from contextlib import contextmanager
+ from gettext import gettext as _
+ 
+ from .core import Argument
+@@ -270,9 +271,9 @@ class ShellComplete:
+         :param args: List of complete args before the incomplete value.
+         :param incomplete: Value being completed. May be empty.
+         """
+-        ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
+-        obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+-        return obj.shell_complete(ctx, incomplete)
++        with _resolve_context(self.cli, self.ctx_args, self.prog_name, args) as ctx:
++            obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
++            return obj.shell_complete(ctx, incomplete)
+ 
+     def format_completion(self, item: CompletionItem) -> str:
+         """Format a completion item into the form recognized by the
+@@ -529,44 +530,57 @@ def _is_incomplete_option(ctx: Context, args: list[str], param: Parameter) -> bo
+     return last_option is not None and last_option in param.opts
+ 
+ 
++@contextmanager
+ def _resolve_context(
+     cli: Command,
+     ctx_args: cabc.MutableMapping[str, t.Any],
+     prog_name: str,
+     args: list[str],
+-) -> Context:
++) -> cabc.Iterator[Context]:
+     """Produce the context hierarchy starting with the command and
+     traversing the complete arguments. This only follows the commands,
+     it doesn't trigger input prompts or callbacks.
+ 
++    Every context created while traversing is tracked and closed (children
++    before parents) when the block exits, so resources managed by the
++    contexts -- such as file handles opened by :class:`click.File` -- are
++    released once the completion is finished.
++
+     :param cli: Command being called.
+     :param prog_name: Name of the executable in the shell.
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
+     ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
++    contexts: list[Context] = [ctx]
+     args = ctx._protected_args + ctx.args
+ 
+-    while args:
+-        command = ctx.command
++    try:
++        while args:
++            command = ctx.command
++
++            if not isinstance(command, Group):
++                break
+ 
+-        if isinstance(command, Group):
+             if not command.chain:
+                 name, cmd, args = command.resolve_command(ctx, args)
+ 
+                 if cmd is None:
+-                    return ctx
++                    break
+ 
+                 ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
++                contexts.append(ctx)
+                 args = ctx._protected_args + ctx.args
+             else:
+                 sub_ctx = ctx
++                chained = True
+ 
+                 while args:
+                     name, cmd, args = command.resolve_command(ctx, args)
+ 
+                     if cmd is None:
+-                        return ctx
++                        chained = False
++                        break
+ 
+                     sub_ctx = cmd.make_context(
+                         name,
+@@ -576,14 +590,24 @@ def _resolve_context(
+                         allow_interspersed_args=False,
+                         resilient_parsing=True,
+                     )
++                    contexts.append(sub_ctx)
+                     args = sub_ctx.args
+ 
++                # If a chained command couldn't be resolved, stop descending
++                # and keep the current (group) context, mirroring the
++                # original ``return ctx`` behavior. Otherwise adopt the last
++                # chained sub-context and continue with its remaining args.
++                if not chained:
++                    yield ctx
++                    return
++
+                 ctx = sub_ctx
+                 args = [*sub_ctx._protected_args, *sub_ctx.args]
+-        else:
+-            break
+ 
+-    return ctx
++        yield ctx
++    finally:
++        for context in reversed(contexts):
++            context.close()
+ 
+ 
+ def _resolve_incomplete(

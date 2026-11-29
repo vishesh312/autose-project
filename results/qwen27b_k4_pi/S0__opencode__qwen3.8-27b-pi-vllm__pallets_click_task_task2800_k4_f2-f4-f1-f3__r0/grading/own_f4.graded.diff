@@ -1,0 +1,132 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..6149018 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,13 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: the maximum number of seconds to wait for
++                            cleanup operations registered via
++                            :meth:`call_on_close` or :meth:`with_resource`
++                            to finish when :meth:`close` is called.  If the
++                            cleanup does not finish in time it is forcibly
++                            abandoned to avoid hanging the teardown.  The
++                            default is `None` (no timeout).
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +287,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +435,14 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is not None and cleanup_timeout <= 0:
++            msg = "cleanup_timeout must be a positive number."
++            raise ValueError(msg)
++
++        #: Maximum time, in seconds, to wait for :meth:`close` cleanup
++        #: operations to finish. ``None`` (the default) means no timeout.
++        self.cleanup_timeout: float | None = cleanup_timeout
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -606,11 +622,52 @@ class Context:
+         """Invoke all close callbacks registered with
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
++
++        If :attr:`cleanup_timeout` is set, the cleanup operations are
++        wrapped in a timeout. When the timeout is exceeded, the cleanup
++        is forcibly terminated and a warning is logged to prevent the
++        context teardown from hanging indefinitely.
+         """
+-        self._exit_stack.close()
++        if self.cleanup_timeout is None:
++            self._exit_stack.close()
++        else:
++            self._close_with_timeout(self.cleanup_timeout)
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++    def _close_with_timeout(self, timeout: float) -> None:
++        """Run :meth:`close` on the exit stack with a timeout.
++
++        The cleanup is performed on a separate daemon thread. If it does
++        not complete within ``timeout`` seconds, the thread is abandoned
++        (it cannot be killed from Python) and a warning is emitted.
++        """
++        import logging
++        import threading
++
++        exception: BaseException | None = None
++
++        def target() -> None:
++            nonlocal exception
++            try:
++                self._exit_stack.close()
++            except BaseException as exc:  # noqa: PIE784
++                exception = exc
++
++        worker = threading.Thread(target=target, daemon=True)
++        worker.start()
++        worker.join(timeout)
++
++        if worker.is_alive():
++            logging.getLogger("click").warning(
++                "Context cleanup timed out after %s seconds; "
++                "abandoning the stuck cleanup operation.",
++                timeout,
++            )
++        elif exception is not None:
++            # Let the original cleanup error surface as usual.
++            raise exception
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..8301cc8 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -546,6 +546,9 @@ def _resolve_context(
+     ctx_args["resilient_parsing"] = True
+     ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+     args = ctx._protected_args + ctx.args
++    # Propagate a cleanup timeout to any nested context so that context
++    # teardown during completion cannot hang indefinitely.
++    cleanup_timeout = ctx.cleanup_timeout
+ 
+     while args:
+         command = ctx.command
+@@ -557,7 +560,13 @@ def _resolve_context(
+                 if cmd is None:
+                     return ctx
+ 
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
++                ctx = cmd.make_context(
++                    name,
++                    args,
++                    parent=ctx,
++                    resilient_parsing=True,
++                    cleanup_timeout=cleanup_timeout,
++                )
+                 args = ctx._protected_args + ctx.args
+             else:
+                 sub_ctx = ctx
+@@ -575,6 +584,7 @@ def _resolve_context(
+                         allow_extra_args=True,
+                         allow_interspersed_args=False,
+                         resilient_parsing=True,
++                        cleanup_timeout=cleanup_timeout,
+                     )
+                     args = sub_ctx.args
+ 

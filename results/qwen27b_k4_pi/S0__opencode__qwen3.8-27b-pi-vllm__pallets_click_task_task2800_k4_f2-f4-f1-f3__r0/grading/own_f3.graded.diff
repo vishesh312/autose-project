@@ -1,0 +1,59 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..a5dc1a0 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,12 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param max_resources: The maximum number of resources that can be
++                          registered via :meth:`with_resource`. If
++                          ``None``, no limit is applied. When a limit is
++                          set, a ``RuntimeError`` is raised when
++                          attempting to register a resource beyond the
++                          limit.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +286,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        max_resources: int | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -432,6 +439,19 @@ class Context:
+         self._parameter_source: dict[str, ParameterSource] = {}
+         self._exit_stack = ExitStack()
+ 
++        #: The maximum number of resources that can be registered
++        #: via :meth:`with_resource`. ``None`` means unlimited.
++        self.max_resources: int | None = max_resources
++
++        #: A shared counter tracking the number of resources
++        #: registered across the context hierarchy.
++        self._resource_tracker: list[int] = [0]
++
++        if parent is not None:
++            if max_resources is None and parent.max_resources is not None:
++                self.max_resources = parent.max_resources
++            self._resource_tracker = parent._resource_tracker
++
+     @property
+     def protected_args(self) -> list[str]:
+         import warnings
+@@ -588,6 +608,13 @@ class Context:
+ 
+         .. versionadded:: 8.0
+         """
++        if self.max_resources is not None:
++            if self._resource_tracker[0] >= self.max_resources:
++                raise RuntimeError(
++                    f"Cannot register more than {self.max_resources} resources."
++                )
++            self._resource_tracker[0] += 1
++
+         return self._exit_stack.enter_context(context_manager)
+ 
+     def call_on_close(self, f: t.Callable[..., t.Any]) -> t.Callable[..., t.Any]:
