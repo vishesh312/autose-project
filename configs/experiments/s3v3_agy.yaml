@@ -1,5 +1,6 @@
 # S3 iteration (2026-11-29): barebones S3 variants with agy + Gemini 3.8 Flash (low thinking, the cheapest agy
-# model) on no-Docker host pools. Iteration set: 3 pools, k=2, the same bundles as the Qwen runs.
+# model) on no-Docker host pools. Iteration set: 2 pools, k=2, the same bundles as the Qwen runs.
+#   S3@force   minimal prompt that requires one subagent per task
 #   S4         barebones: one session, the prompt only says subagents may be used
 #   S3@assisted  one session with a step-by-step playbook (plan, split, delegate in worktrees, merge, verify)
 #   S3@lead    one session; subagents available and suggested where tasks are independent (not required)
@@ -12,7 +13,7 @@ subset: core
 k: [2]
 bundles_per_pool: 1
 seed: 0
-strategies: [S3@lead, S3@assisted, S3@split, S2, S4, S1]
+strategies: [S3@force, S3@lead, S3@assisted, S3@split]   # 2 runs each (user: 1-3 per S3 variant)
 harnesses: [agy]
 models: [gemini-flash-agy]
 repeats: 1
@@ -24,4 +25,3 @@ merge: {modes: [naive, llm, agent]}   # last mode is the primary result
 pools:
 - pallets_click_task/task2800
 - pallets_jinja_task/task1621
-- pallets_jinja_task/task1559

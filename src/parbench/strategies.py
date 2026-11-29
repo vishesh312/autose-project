@@ -13,6 +13,7 @@
              Barebones S3 variants (2026-11-29):
              S3@lead    one session, subagents available; the prompt suggests delegating independent tasks
              S3@assisted  same, with a step-by-step playbook (plan, split, delegate in worktrees, merge, verify)
+             S3@force   same, minimal prompt that requires one subagent per task
              S3@split   a planner assigns tasks to 1..k branches; branches run in parallel; merged (mode `agent`)
              (S2 with merge mode `agent` is the "every task on its own branch" counterpart)
   +extra     appends a prompt snippet, e.g. S2+plan_first
@@ -633,8 +634,9 @@ def run_strategy(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
         return run_single_session(ctx, spec, subagents=False, default_tmpl="multi_task")
     if spec.id == "S2":
         return run_s2(ctx, spec)
-    if spec.id == "S3" and spec.template in ("lead", "assisted"):  # one session with subagents; lead: suggested,
-        # assisted: a step-by-step playbook (plan, split, delegate to worktrees, merge, verify)
+    if spec.id == "S3" and spec.template in ("lead", "assisted", "force"):  # one session with subagents; lead: suggested,
+        # assisted: a step-by-step playbook (plan, split, delegate to worktrees, merge, verify);
+        # force: minimal prompt that requires one subagent per task
         return run_single_session(ctx, StrategySpec("S3", f"s3_{spec.template}", spec.extras), subagents=True,
                                   default_tmpl=f"s3_{spec.template}")
     if spec.id == "S3" and spec.template == "split":

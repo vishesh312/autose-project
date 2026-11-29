@@ -39,6 +39,7 @@ def test_prompt_templates_render_without_placeholders():
     fs = [F(1), F(2)]
     for text in (prompts.s3_split(fs, repo="/r"),
                  prompts.multi_task(fs, "s3_lead", repo="/r"), prompts.multi_task(fs, "s3_assisted", repo="/r"),
+                 prompts.multi_task(fs, "s3_force", repo="/r"),
                  prompts.merge_agent(fs, [("b1", "diff --git a/x b/x\n"), ("b2", "x" * 70000)], repo="/r")):
         assert "${" not in text
     m = prompts.merge_agent(fs, [("b1", "d\n"), ("b2", "x" * 70000)], repo="/r", max_chars=100)
