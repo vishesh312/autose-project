@@ -1,0 +1,91 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..63d6397c 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -254,10 +256,39 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize(value: Any) -> Any:
++    """Recursively canonicalize a value for stable fingerprinting.
++
++    - Sorts keys in dicts.
++    - Converts tuples to lists.
++    - Trims leading/trailing whitespace from string values.
++    - Leaves numeric and boolean types unchanged.
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize(v) for k, v in sorted(value.items())}
++    if isinstance(value, tuple):
++        return [_canonicalize(v) for v in value]
++    if isinstance(value, list):
++        return [_canonicalize(v) for v in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, *args: Any, **kwargs: Any):
++            super().__init__(*args, **kwargs)
++            canonical_args = _canonicalize(self.args)
++            canonical_obj = {"name": self.name, "args": canonical_args}
++            canonical_str = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++            self.fingerprint = hashlib.sha256(canonical_str.encode("utf-8")).hexdigest()
++            self.id = self.fingerprint[:8]
+ 
+     tool_calls: list[ToolCall]
+ 
+@@ -284,6 +315,38 @@ class ToolCalls(Type):
+         tool_calls = [cls.ToolCall(**item) for item in tool_calls_dicts]
+         return cls(tool_calls=tool_calls)
+ 
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize raw tool-call data into canonical Python structures.
++
++        Handles the following variations of LM output:
++        - A dict with a ``tool_calls`` key (canonical form).
++        - A single dict with ``name`` and ``args`` keys (no ``tool_calls`` wrapper).
++        - A bare list of tool-call dicts.
++        - A JSON string containing any of the above.
++
++        Returns the normalized Python structure (dict or list), or the original
++        string if it is not valid JSON.
++        """
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except json.JSONDecodeError:
++                return data
++
++        if isinstance(data, dict):
++            if "tool_calls" not in data:
++                # Single object without the outer tool_calls key.
++                return {"tool_calls": [data]}
++            # Already in canonical form.
++            return data
++
++        if isinstance(data, list):
++            # Bare list of tool-call objects.
++            return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def description(cls) -> str:
+         return (
