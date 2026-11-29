@@ -4,13 +4,13 @@
 | S3@force | opencode | qwen3.8-27b-pi-vllm | 2 | 3 | 0.67 (0.30-0.90) | 0.33 |  |  | 0.031 | 284,529 | 548 | 1.00 | 0 |
 | S3@lead | opencode | qwen3.8-27b-pi-vllm | 2 | 3 | 0.67 (0.30-0.90) | 0.33 |  |  | 0.006 | 61,334 | 67 | 1.00 | 0 |
 | S3@split | opencode | qwen3.8-27b-pi-vllm | 2 | 3 | 0.67 (0.30-0.90) | 0.33 |  |  | 0.009 | 87,116 | 117 | 1.00 | 0 |
-| S3@workflow | opencode | qwen3.8-27b-pi-vllm | 2 | 3 | 0.67 (0.30-0.90) | 0.33 |  | 0.00 | 0.069 | 656,885 | 905 | 1.16 | 0 |
+| S3@workflow | opencode | qwen3.8-27b-pi-vllm | 2 | 4 | 0.62 (0.31-0.86) | 0.25 |  | 0.00 | 0.062 | 588,998 | 752 | 1.14 | 0 |
 
 S3 planning (planner runs; recall/precision of predicted vs gold files; clash found = the planner saw that tasks share a file):
 
 | strategy | model | n | valid plan | JSON nudge needed | file recall | file precision | clash found | split plans (>1 group) | executed |
 |---|---|---|---|---|---|---|---|---|---|
 | S3@split | qwen3.8-27b-pi-vllm | 3 | 3/3 | 0 |  |  |  | 0 | 3 |
-| S3@workflow | qwen3.8-27b-pi-vllm | 3 | 3/3 | 0 |  |  |  | 3 | 3 |
+| S3@workflow | qwen3.8-27b-pi-vllm | 4 | 4/4 | 0 |  |  |  | 4 | 4 |
 
-Token source (docs/metrics_tokens.md): proxy 16 runs
+Token source (docs/metrics_tokens.md): proxy 17 runs
