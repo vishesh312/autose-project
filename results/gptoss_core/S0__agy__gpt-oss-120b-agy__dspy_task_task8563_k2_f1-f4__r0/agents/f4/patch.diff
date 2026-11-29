@@ -1,0 +1,57 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..3ec6e97f 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,6 +1,9 @@
+ import asyncio
+ import inspect
+-from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
++import json
++import hashlib
++
++
+ 
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+@@ -255,9 +258,41 @@ class Tool(Type):
+ 
+ 
+ class ToolCalls(Type):
++    # Helper to produce a deterministic canonical representation of arguments
++    def _canonicalize(value: Any) -> Any:
++        """Recursively sort dictionaries, convert tuples to lists, and trim strings.
++
++        Args:
++            value: The value to canonicalize.
++        Returns:
++            A canonical version of the input suitable for stable JSON serialization.
++        """
++        if isinstance(value, dict):
++            # Sort keys and recursively canonicalize values
++            return {k: _canonicalize(value[k]) for k in sorted(value)}
++        if isinstance(value, (list, tuple)):
++            # Convert tuples to list and canonicalize each element
++            return [_canonicalize(item) for item in list(value)]
++        if isinstance(value, str):
++            return value.strip()
++        # For other primitive types (int, float, bool, None) return as‑is
++        return value
++
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            # Compute deterministic fingerprint based on name and canonical args
++            canonical_args = _canonicalize(self.args)
++            payload = {"name": self.name, "args": canonical_args}
++            json_repr = json.dumps(payload, sort_keys=True, separators=(",", ":"))
++            digest = hashlib.sha256(json_repr.encode("utf-8")).hexdigest()
++            object.__setattr__(self, "fingerprint", digest)
++            object.__setattr__(self, "id", digest[:8])
+ 
+     tool_calls: list[ToolCall]
+ 
