@@ -71,12 +71,34 @@ def s3_split(features: list[Feature], repo: str = "/workspace/repo") -> str:
 
 
 def merge_agent(features: list[Feature], branches: list[tuple[str, str]], repo: str = "/workspace/repo",
-                max_chars: int = 60000) -> str:
+                max_chars: int = 60000, contracts: str = "") -> str:
     """Fully LLM-driven merge: branch names + their diffs vs base (each cut at max_chars)."""
     diffs = []
     for name, patch in branches:
         body = patch if len(patch) <= max_chars else (
             patch[:max_chars] + f"\n... (cut; run `git diff HEAD {name}` for the rest)\n")
         diffs.append(f"### Branch `{name}`\n\n```diff\n{body}```")
-    return render("merge_agent", repo=repo, n=len(branches), tasks=tasks_block(features),
+    notes = f"\n\nThe lead agreed these contracts with the developers before they started:\n{contracts.strip()}" \
+        if contracts.strip() else ""
+    return render("merge_agent", repo=repo, n=len(branches), tasks=tasks_block(features), notes=notes,
                   branches=", ".join(f"`{n}`" for n, _ in branches), diffs="\n\n".join(diffs))
+
+
+
+def s3_contracts(features: list[Feature], repo: str = "/workspace/repo") -> str:
+    """S3@workflow lead/planner: branches, shared contracts, per-branch instructions."""
+    return render("s3_contracts", repo=repo, k=len(features), tasks=_labelled(features),
+                  ids=", ".join(f"f{f.fid}" for f in features))
+
+
+def s3_brief(contracts: str, instructions: str, others: list[tuple[list[int], str]]) -> str:
+    """S3@workflow worker brief: the lead's contracts and this branch's instructions, plus what the others do."""
+    out = []
+    if contracts.strip():
+        out.append("Contracts agreed for all branches:\n" + contracts.strip())
+    if instructions.strip():
+        out.append("Instructions for your branch:\n" + instructions.strip())
+    if others:
+        out.append("Other branches, implemented at the same time and merged with yours afterwards:\n" + "\n".join(
+            f"- {', '.join(f'f{f}' for f in fids)}: {ins.strip() or '(no instructions)'}" for fids, ins in others))
+    return "\n\n".join(out)
