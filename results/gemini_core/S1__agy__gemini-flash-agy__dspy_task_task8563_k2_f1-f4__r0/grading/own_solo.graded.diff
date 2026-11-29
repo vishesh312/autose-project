@@ -1,0 +1,104 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..82801ebd 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,10 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -254,13 +257,88 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_args(data: Any) -> Any:
++    """Canonicalize args recursively for deterministic fingerprinting."""
++    if isinstance(data, dict):
++        return {k: canonicalize_args(v) for k, v in sorted(data.items())}
++    elif isinstance(data, (list, tuple)):
++        return [canonicalize_args(v) for v in data]
++    elif isinstance(data, str):
++        return data.strip()
++    return data
++
++
++def _compute_tool_call_fingerprint(name: str, args: dict[str, Any]) -> tuple[str, str]:
++    canonical_obj = {"name": name, "args": canonicalize_args(args)}
++    serialized = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++    fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++    return fingerprint, fingerprint[:8]
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        @pydantic.model_validator(mode="before")
++        @classmethod
++        def _compute_fields(cls, data: Any):
++            if isinstance(data, dict) and "name" in data and "args" in data:
++                fp, short_id = _compute_tool_call_fingerprint(data["name"], data["args"])
++                data.setdefault("fingerprint", fp)
++                data.setdefault("id", short_id)
++            return data
++
++        def __init__(self, **data: Any):
++            if "name" in data and "args" in data:
++                fp, short_id = _compute_tool_call_fingerprint(data["name"], data["args"])
++                data.setdefault("fingerprint", fp)
++                data.setdefault("id", short_id)
++            super().__init__(**data)
++
++        def __setattr__(self, name: str, value: Any) -> None:
++            if name in ("fingerprint", "id") and getattr(self, name, None):
++                raise AttributeError(f"{name} is read-only")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            try:
++                parsed = json.loads(data)
++                data = parsed
++            except Exception:
++                return data
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++
++        return data
++
++    def __init__(self, *args, **kwargs):
++        if len(args) == 1 and not kwargs:
++            data = args[0]
++            if isinstance(data, (list, dict, ToolCalls)):
++                validated = self.validate_input(data)
++                if isinstance(validated, dict):
++                    super().__init__(**validated)
++                    return
++        super().__init__(*args, **kwargs)
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.

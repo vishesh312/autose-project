@@ -1,0 +1,56 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..8958d5e 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -47,6 +47,20 @@ digit = Regex(r"\d")
+ char = Regex(r"\w")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
++hex_str = Regex(r"(0x)?[0-9a-fA-F]+")
++uuid4 = Regex(
++    r"[0-9a-fA-F]{8}-"
++    r"[0-9a-fA-F]{4}-"
++    r"4[0-9a-fA-F]{3}-"
++    r"[89abAB][0-9a-fA-F]{3}-"
++    r"[0-9a-fA-F]{12}"
++)
++ipv4 = Regex(
++    r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\."
++    r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\."
++    r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\."
++    r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
++)
+ 
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+diff --git a/tests/types/test_custom_types.py b/tests/types/test_custom_types.py
+index 691b681..44729b2 100644
+--- a/tests/types/test_custom_types.py
++++ b/tests/types/test_custom_types.py
+@@ -61,6 +61,26 @@ from outlines.types.dsl import to_regex
+         (types.paragraph, "One sentence. Two sentences.\n\n", True),
+         (types.paragraph, "One sentence. invalid sentence.", False),
+         (types.paragraph, "One sentence. Invalid sentence\n", False),
++        (types.hex_str, "1a2b3c", True),
++        (types.hex_str, "0x1A2B3C", True),
++        (types.hex_str, "0x", False),
++        (types.hex_str, "", False),
++        (types.hex_str, "0x123g", False),
++        (types.uuid4, "123e4567-e89b-12d3-a456-426614174000", False),
++        (types.uuid4, "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", True),
++        (types.uuid4, "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", True),
++        (types.uuid4, "a0eebc99-9c0b-4ef8-7b6d-6bb9bd380a11", False),
++        (types.uuid4, "a0eebc99-9c0b-5ef8-8b6d-6bb9bd380a11", False),
++        (types.uuid4, "a0eebc999c0b4ef8bb6d6bb9bd380a11", False),
++        (types.ipv4, "127.0.0.1", True),
++        (types.ipv4, "0.0.0.0", True),
++        (types.ipv4, "255.255.255.255", True),
++        (types.ipv4, "192.168.1.1", True),
++        (types.ipv4, "256.0.0.1", False),
++        (types.ipv4, "127.0.0", False),
++        (types.ipv4, "127.0.0.1.1", False),
++        (types.ipv4, "127.0.0.a", False),
++        (types.ipv4, "127.0.0.-1", False),
+     ],
+ )
+ def test_type_regex(custom_type, test_string, should_match):

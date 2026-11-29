@@ -407,21 +407,23 @@ class AgyHarness(Harness):
 
     def setup(self, c, model, opts):
         # Account profile (configs/agy_accounts.yaml): HOME=<profile> selects the login; see agy_accounts.py.
-        return self._use_account(agy_accounts.pick())
+        pool = agy_accounts.quota_pool(model.model)
+        return self._use_account(agy_accounts.pick(pool=pool), pool)
 
     def switch_account(self, env: dict, error: str | None) -> dict | None:
         """On a quota or sign-in error: mark this account unusable, return env for a free other one (or None)."""
-        new = agy_accounts.on_error(int(env.get("PARBENCH_AGY_ACCOUNT", 1)) - 1, error)
-        return None if new is None else self._use_account(new)
+        pool = env.get("PARBENCH_AGY_POOL", "gemini")
+        new = agy_accounts.on_error(int(env.get("PARBENCH_AGY_ACCOUNT", 1)) - 1, error, pool)
+        return None if new is None else self._use_account(new, pool)
 
-    def _use_account(self, idx: int) -> dict:
+    def _use_account(self, idx: int, pool: str = "gemini") -> dict:
         # Custom agents (configs/agy_agents/*.md) that omit web/browser tools (they can leak the upstream change),
         # ask_question and, unless S4, the subagent tools. Installed into <profile>/.gemini/config/agents,
         # additively and only when the content differs (parallel processes may call this at the same time).
         import shutil
         from pathlib import Path
 
-        env = agy_accounts.env_for(idx)
+        env = agy_accounts.env_for(idx, pool)
         dest = Path(env.get("HOME", str(Path.home()))) / ".gemini" / "config" / "agents"
         dest.mkdir(parents=True, exist_ok=True)
         for src in (ROOT / "configs" / "agy_agents").glob("*.md"):

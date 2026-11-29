@@ -1,0 +1,502 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..430ced3 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -71,6 +71,45 @@ class BaseLoader:
+     #: .. versionadded:: 2.4
+     has_source_access = True
+ 
++    def __init__(
++        self,
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        self.path_transform = path_transform
++        self._aliases: t.Dict[str, str] = {}
++
++    def _resolve_alias(self, template: str) -> str:
++        """Resolve a template name using the alias mapping (non-recursive)."""
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        return self._aliases.get(template, template)
++
++    def add_alias(self, alias: str, target: str) -> None:
++        """Add an alias for a template name.
++
++        :param alias: The alias name.
++        :param target: The target template name that the alias points to.
++        """
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        self._aliases[alias] = target
++
++    def remove_alias(self, alias: str) -> None:
++        """Remove an alias if it exists.
++
++        :param alias: The alias name to remove.
++        """
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        self._aliases.pop(alias, None)
++
++
++    def _transform_path(self, template: str) -> str:
++        """Apply path transformation if configured."""
++        if self.path_transform is not None:
++            return self.path_transform(template)
++        return template
++
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+@@ -180,7 +219,9 @@ class FileSystemLoader(BaseLoader):
+         searchpath: t.Union[str, os.PathLike, t.Sequence[t.Union[str, os.PathLike]]],
+         encoding: str = "utf-8",
+         followlinks: bool = False,
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         if not isinstance(searchpath, abc.Iterable) or isinstance(searchpath, str):
+             searchpath = [searchpath]
+ 
+@@ -191,26 +232,31 @@ class FileSystemLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
+-        pieces = split_template_path(template)
+-        for searchpath in self.searchpath:
+-            filename = os.path.join(searchpath, *pieces)
+-            f = open_if_exists(filename)
+-            if f is None:
+-                continue
+-            try:
+-                contents = f.read().decode(self.encoding)
+-            finally:
+-                f.close()
++        template = self._resolve_alias(template)
++        transformed_template = self._transform_path(template)
++        try:
++            pieces = split_template_path(transformed_template)
++            for searchpath in self.searchpath:
++                filename = os.path.join(searchpath, *pieces)
++                f = open_if_exists(filename)
++                if f is None:
++                    continue
++                try:
++                    contents = f.read().decode(self.encoding)
++                finally:
++                    f.close()
+ 
+-            mtime = os.path.getmtime(filename)
++                mtime = os.path.getmtime(filename)
+ 
+-            def uptodate() -> bool:
+-                try:
+-                    return os.path.getmtime(filename) == mtime
+-                except OSError:
+-                    return False
++                def uptodate() -> bool:
++                    try:
++                        return os.path.getmtime(filename) == mtime
++                    except OSError:
++                        return False
+ 
+-            return contents, filename, uptodate
++                return contents, filename, uptodate
++        except TemplateNotFound:
++            pass
+         raise TemplateNotFound(template)
+ 
+     def list_templates(self) -> t.List[str]:
+@@ -269,7 +315,9 @@ class PackageLoader(BaseLoader):
+         package_name: str,
+         package_path: "str" = "templates",
+         encoding: str = "utf-8",
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         package_path = os.path.normpath(package_path).rstrip(os.path.sep)
+ 
+         # normpath preserves ".", which isn't valid in zip paths.
+@@ -326,7 +374,14 @@ class PackageLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
+-        p = os.path.join(self._template_root, *split_template_path(template))
++        template = self._resolve_alias(template)
++        transformed_template = self._transform_path(template)
++        try:
++            p = os.path.join(
++                self._template_root, *split_template_path(transformed_template)
++            )
++        except TemplateNotFound:
++            raise TemplateNotFound(template)
+         up_to_date: t.Optional[t.Callable[[], bool]]
+ 
+         if self._archive is None:
+@@ -401,15 +456,22 @@ class DictLoader(BaseLoader):
+     Because auto reloading is rarely useful this is disabled per default.
+     """
+ 
+-    def __init__(self, mapping: t.Mapping[str, str]) -> None:
++    def __init__(
++        self,
++        mapping: t.Mapping[str, str],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.mapping = mapping
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, None, t.Callable[[], bool]]:
+-        if template in self.mapping:
+-            source = self.mapping[template]
+-            return source, None, lambda: source == self.mapping.get(template)
++        template = self._resolve_alias(template)
++        transformed_template = self._transform_path(template)
++        if transformed_template in self.mapping:
++            source = self.mapping[transformed_template]
++            return source, None, lambda: source == self.mapping.get(transformed_template)
+         raise TemplateNotFound(template)
+ 
+     def list_templates(self) -> t.List[str]:
+@@ -444,13 +506,17 @@ class FunctionLoader(BaseLoader):
+                 ]
+             ],
+         ],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.load_func = load_func
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+-        rv = self.load_func(template)
++        template = self._resolve_alias(template)
++        transformed_template = self._transform_path(template)
++        rv = self.load_func(transformed_template)
+ 
+         if rv is None:
+             raise TemplateNotFound(template)
+@@ -477,14 +543,19 @@ class PrefixLoader(BaseLoader):
+     """
+ 
+     def __init__(
+-        self, mapping: t.Mapping[str, BaseLoader], delimiter: str = "/"
++        self,
++        mapping: t.Mapping[str, BaseLoader],
++        delimiter: str = "/",
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.mapping = mapping
+         self.delimiter = delimiter
+ 
+     def get_loader(self, template: str) -> t.Tuple[BaseLoader, str]:
++        transformed_template = self._transform_path(template)
+         try:
+-            prefix, name = template.split(self.delimiter, 1)
++            prefix, name = transformed_template.split(self.delimiter, 1)
+             loader = self.mapping[prefix]
+         except (ValueError, KeyError) as e:
+             raise TemplateNotFound(template) from e
+@@ -493,6 +564,7 @@ class PrefixLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         loader, name = self.get_loader(template)
+         try:
+             return loader.get_source(environment, name)
+@@ -508,6 +580,7 @@ class PrefixLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        name = self._resolve_alias(name)
+         loader, local_name = self.get_loader(name)
+         try:
+             return loader.load(environment, local_name, globals)
+@@ -538,15 +611,22 @@ class ChoiceLoader(BaseLoader):
+     from a different location.
+     """
+ 
+-    def __init__(self, loaders: t.Sequence[BaseLoader]) -> None:
++    def __init__(
++        self,
++        loaders: t.Sequence[BaseLoader],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.loaders = loaders
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
++        transformed_template = self._transform_path(template)
+         for loader in self.loaders:
+             try:
+-                return loader.get_source(environment, template)
++                return loader.get_source(environment, transformed_template)
+             except TemplateNotFound:
+                 pass
+         raise TemplateNotFound(template)
+@@ -558,9 +638,11 @@ class ChoiceLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        name = self._resolve_alias(name)
++        transformed_name = self._transform_path(name)
+         for loader in self.loaders:
+             try:
+-                return loader.load(environment, name, globals)
++                return loader.load(environment, transformed_name, globals)
+             except TemplateNotFound:
+                 pass
+         raise TemplateNotFound(name)
+@@ -630,6 +712,7 @@ class ModuleLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        name = self._resolve_alias(name)
+         key = self.get_template_key(name)
+         module = f"{self.package_name}.{key}"
+         mod = getattr(self.module, module, None)
+diff --git a/tests/test_loader.py b/tests/test_loader.py
+index b300c8f..ab18f91 100644
+--- a/tests/test_loader.py
++++ b/tests/test_loader.py
+@@ -401,3 +401,232 @@ def test_pep_451_import_hook():
+         assert "test.html" in package_loader.list_templates()
+     finally:
+         sys.meta_path[:] = before
++
++
++class TestPathTransform:
++    def test_null_transform(self):
++        loader = loaders.DictLoader({"index.html": "Hello"}, path_transform=None)
++        env = Environment(loader=loader)
++        assert env.get_template("index.html").render() == "Hello"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("missing.html")
++        assert exc_info.value.name == "missing.html"
++
++    def test_dict_loader_transform(self):
++        mapping = {"transformed/index.html": "Dict content"}
++        loader = loaders.DictLoader(
++            mapping, path_transform=lambda p: f"transformed/{p}"
++        )
++        env = Environment(loader=loader)
++        tmpl = env.get_template("index.html")
++        assert tmpl.render() == "Dict content"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("nonexistent.html")
++        assert exc_info.value.name == "nonexistent.html"
++
++    def test_filesystem_loader_transform(self, tmp_path):
++        tmpl_file = tmp_path / "actual.html"
++        tmpl_file.write_text("FileSystem content")
++        loader = loaders.FileSystemLoader(
++            str(tmp_path), path_transform=lambda p: "actual.html" if p == "alias.html" else p
++        )
++        env = Environment(loader=loader)
++        tmpl = env.get_template("alias.html")
++        assert tmpl.render() == "FileSystem content"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("missing.html")
++        assert exc_info.value.name == "missing.html"
++
++    def test_function_loader_transform(self):
++        data = {"rewritten.html": "Function content"}
++        loader = loaders.FunctionLoader(
++            lambda name: data.get(name),
++            path_transform=lambda p: f"rewritten.{p.split('.')[-1]}",
++        )
++        env = Environment(loader=loader)
++        tmpl = env.get_template("original.html")
++        assert tmpl.render() == "Function content"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("original.txt")
++        assert exc_info.value.name == "original.txt"
++
++    def test_package_loader_transform(self):
++        # res package has test.html -> BAR
++        loader = loaders.PackageLoader(
++            "res", "templates", path_transform=lambda p: "test.html" if p == "custom_test" else p
++        )
++        env = Environment(loader=loader)
++        tmpl = env.get_template("custom_test")
++        assert tmpl.render().strip() == "BAR"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("not_found")
++        assert exc_info.value.name == "not_found"
++
++    def test_composite_loaders_top_level_transformation(self):
++        # For composite loaders like PrefixLoader and ChoiceLoader,
++        # transformation is applied at the top level before delegating to child loaders.
++        child = loaders.DictLoader({"prefixed/inner.html": "Child Content"})
++        prefix_loader = loaders.PrefixLoader(
++            {"app": child},
++            path_transform=lambda p: f"app/prefixed/{p}",
++        )
++        env = Environment(loader=prefix_loader)
++        assert env.get_template("inner.html").render() == "Child Content"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("missing.html")
++        assert exc_info.value.name == "missing.html"
++
++        # ChoiceLoader top level
++        child1 = loaders.DictLoader({"sub/first.html": "One"})
++        child2 = loaders.DictLoader({"sub/second.html": "Two"})
++        choice_loader = loaders.ChoiceLoader(
++            [child1, child2],
++            path_transform=lambda p: f"sub/{p}",
++        )
++        env2 = Environment(loader=choice_loader)
++        assert env2.get_template("first.html").render() == "One"
++        assert env2.get_template("second.html").render() == "Two"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env2.get_template("missing.html")
++        assert exc_info.value.name == "missing.html"
++
++    def test_prefix_loader_transform(self):
++        dict_loader = loaders.DictLoader({"sub.html": "Prefix content"})
++        loader = loaders.PrefixLoader(
++            {"app": dict_loader},
++            path_transform=lambda p: f"app/{p}" if not p.startswith("app/") else p,
++        )
++        env = Environment(loader=loader)
++        tmpl = env.get_template("sub.html")
++        assert tmpl.render() == "Prefix content"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("nonexistent.html")
++        assert exc_info.value.name == "nonexistent.html"
++
++    def test_choice_loader_transform(self):
++        l1 = loaders.DictLoader({"first.html": "First"})
++        l2 = loaders.DictLoader({"second.html": "Second"})
++        loader = loaders.ChoiceLoader(
++            [l1, l2],
++            path_transform=lambda p: f"{p}.html",
++        )
++        env = Environment(loader=loader)
++        assert env.get_template("first").render() == "First"
++        assert env.get_template("second").render() == "Second"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("third")
++        assert exc_info.value.name == "third"
++
++    def test_transform_exception_propagates(self):
++        def bad_transform(p):
++            if p == "error":
++                raise ValueError("custom transform error")
++            return p
++
++        loader = loaders.DictLoader({"index.html": "Hi"}, path_transform=bad_transform)
++        env = Environment(loader=loader)
++        with pytest.raises(ValueError, match="custom transform error"):
++            env.get_template("error")
++
++    def test_transform_empty_string(self):
++        loader = loaders.DictLoader({"": "empty"}, path_transform=lambda p: p)
++        env = Environment(loader=loader)
++        assert env.get_template("").render() == "empty"
++
++    def test_base_loader_direct(self):
++        loader = loaders.BaseLoader(path_transform=lambda p: f"transformed_{p}")
++        assert loader.path_transform is not None
++        assert loader._transform_path("foo") == "transformed_foo"
++        with pytest.raises(TemplateNotFound) as exc_info:
++            loader.get_source(Environment(), "bar")
++        assert exc_info.value.name == "bar"
++
++
++
++
++class TestPathAliasing:
++    def test_basic_aliasing(self):
++        loader = loaders.DictLoader({"template.html": "Hello {{ name }}!"})
++        loader.add_alias("main.html", "template.html")
++        loader.add_alias("index.html", "template.html")
++
++        env = Environment(loader=loader)
++        assert env.get_template("template.html").render(name="world") == "Hello world!"
++        assert env.get_template("main.html").render(name="world") == "Hello world!"
++        assert env.get_template("index.html").render(name="world") == "Hello world!"
++
++    def test_alias_removal(self):
++        loader = loaders.DictLoader({"template.html": "Hello {{ name }}!"})
++        loader.add_alias("main.html", "template.html")
++
++        loader.remove_alias("main.html")
++        env = Environment(loader=loader)
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("main.html")
++        assert exc_info.value.name == "main.html"
++
++    def test_nonexistent_target_error(self):
++        loader = loaders.DictLoader({})
++        loader.add_alias("broken.html", "nonexistent.html")
++        env = Environment(loader=loader)
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("broken.html")
++        assert exc_info.value.name == "nonexistent.html"
++
++    def test_non_recursive_aliasing(self):
++        loader = loaders.DictLoader({"target.html": "Target Content"})
++        loader.add_alias("alias1.html", "target.html")
++        loader.add_alias("alias2.html", "alias1.html")
++        env = Environment(loader=loader)
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("alias2.html")
++        assert exc_info.value.name == "alias1.html"
++
++    def test_overwrite_alias(self):
++        loader = loaders.DictLoader(
++            {"t1.html": "Content 1", "t2.html": "Content 2"}
++        )
++        loader.add_alias("alias.html", "t1.html")
++        env = Environment(loader=loader)
++        assert env.get_template("alias.html").render() == "Content 1"
++
++        loader.add_alias("alias.html", "t2.html")
++        # Ensure fresh load or directly get_source
++        source, _, _ = loader.get_source(env, "alias.html")
++        assert source == "Content 2"
++
++    def test_remove_nonexistent_alias_safe(self):
++        loader = loaders.DictLoader({})
++        # Should not raise any exception
++        loader.remove_alias("nonexistent")
++
++    def test_special_alias_names(self):
++        loader = loaders.DictLoader({"target.html": "Special Content"})
++        loader.add_alias("", "target.html")
++        loader.add_alias("path/with/../and/special!@#$%", "target.html")
++
++        env = Environment(loader=loader)
++        assert env.get_template("").render() == "Special Content"
++        assert (
++            env.get_template("path/with/../and/special!@#$%").render()
++            == "Special Content"
++        )
++
++    def test_filesystem_loader_aliasing(self, filesystem_loader):
++        filesystem_loader.add_alias("aliased_test.html", "test.html")
++        env = Environment(loader=filesystem_loader)
++        tmpl = env.get_template("aliased_test.html")
++        assert tmpl.render().strip() == "BAR"
++
++    def test_choice_loader_aliasing(self, choice_loader):
++        choice_loader.add_alias("alias_dict.html", "justdict.html")
++        choice_loader.add_alias("alias_pkg.html", "test.html")
++        env = Environment(loader=choice_loader)
++        assert env.get_template("alias_dict.html").render().strip() == "FOO"
++        assert env.get_template("alias_pkg.html").render().strip() == "BAR"
++
++    def test_prefix_loader_aliasing(self, prefix_loader):
++        prefix_loader.add_alias("shortcut.html", "b/justdict.html")
++        env = Environment(loader=prefix_loader)
++        assert env.get_template("shortcut.html").render().strip() == "FOO"
++

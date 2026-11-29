@@ -1,0 +1,307 @@
+{
+  "run": {
+    "experiment": "gemini_core",
+    "bundle": "dottxt_ai_outlines_task/task1655/k2/f1-f3",
+    "pool": "dottxt_ai_outlines_task/task1655",
+    "k": 2,
+    "features": [
+      1,
+      3
+    ],
+    "strategy": "S0",
+    "strategy_id": "S0",
+    "harness": "agy",
+    "model": "gemini-flash-agy",
+    "repeat": 0,
+    "host": "Visheshs-MBP.local",
+    "arch": "arm64",
+    "started": 1795974640.6082308,
+    "sandbox": {
+      "mode": "agy-native",
+      "network": "commands: none; agent process: open",
+      "files": "workspace + temp",
+      "note": "agy --sandbox: shell commands run under sandbox-exec with no network (not even localhost) and no writes to $HOME outside the workspace; writes to /tmp and $TMPDIR are allowed; file tools are limited to the workspace by --mode accept-edits; agy itself talks to Google",
+      "level": "off",
+      "allow": [],
+      "gold": "NOT hidden (agy file tools read anywhere; check with `parbench audit-leak`)"
+    }
+  },
+  "valid": true,
+  "correctness": {
+    "primary": "isolated",
+    "by_final": {
+      "isolated": {
+        "task_pass_rate": 0.0,
+        "bundle_success": false,
+        "passed": [],
+        "lost_in_merge": []
+      }
+    },
+    "own_pass": {
+      "1": false,
+      "3": false
+    }
+  },
+  "cost": {
+    "usage": {
+      "input": 6269396,
+      "cached_input": 5855836,
+      "cache_write": 0,
+      "output": 15395,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 163
+    },
+    "token_source": "harness",
+    "usage_harness": {
+      "input": 6269396,
+      "cached_input": 5855836,
+      "cache_write": 0,
+      "output": 15395,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 163
+    },
+    "usage_proxy": null,
+    "usage_failed_attempts": {
+      "input": 0,
+      "cached_input": 0,
+      "cache_write": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 0
+    },
+    "cost_usd": null,
+    "cost_reported_usd": null,
+    "cost_list_usd": null,
+    "cost_per_solved_task": null,
+    "coordination_tokens": 0,
+    "coordination_overhead": 0.0,
+    "wasted_tokens": 0,
+    "repeated_reads": []
+  },
+  "time": {
+    "wall_clock_s": 730.0292100906372,
+    "agents_wall_s": 730.0292100906372,
+    "merge_s": 0.0,
+    "strategy_span_s": 741.8375082015991,
+    "agent_busy_s": 729.8944680690765,
+    "effective_parallelism": 0.9998154292736534,
+    "container_setup_s": 11.284991979598999,
+    "grading_s": 3.4793269634246826,
+    "nudges": 0,
+    "timeouts": 0
+  },
+  "merge": null,
+  "s3": null,
+  "agents": [
+    {
+      "agent_id": "f1",
+      "role": "worker",
+      "harness": "agy",
+      "model": "gemini-flash-agy",
+      "feature_ids": [
+        1
+      ],
+      "started": 1795974649.666828,
+      "ended": 1795975250.883934,
+      "busy_s": 601.1591689586639,
+      "usage": {
+        "input": 5709063,
+        "cached_input": 5382952,
+        "cache_write": 0,
+        "output": 12726,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 130
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": null,
+      "meter": null,
+      "token_source": "harness",
+      "cost_list": null,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [
+        2
+      ],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "shell": 95,
+        "read": 6,
+        "other": 21,
+        "edit": 2
+      },
+      "files_read": [],
+      "files_edited": [],
+      "subagent_calls": 0,
+      "patch_lines": 37,
+      "patch_files": [
+        "outlines/types/__init__.py",
+        "tests/types/test_custom_types.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795974649.668019,
+          "ended": 1795975250.827188,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 5709063,
+            "cached_input": 5382952,
+            "cache_write": 0,
+            "output": 12726,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 130
+          },
+          "num_turns": 1,
+          "session_id": "9705176d-8a06-482b-ad42-ac769f3040dc",
+          "nudge_reason": null,
+          "final_text_tail": "aiting for PyTorch installation to complete.\nStill waiting for torch installation to complete.\nWaiting for torch installation.\nWaiting for torch packages to finish installing.\nThe requested regex types have been implemented and verified.\n\n### Summary of Changes\n1. **Defined `hex_str` in `outlines/types/__init__.py`**:\n   - Matches hexadecimal strings with optional `0x` prefix: `Regex(r\"(?:0x)?[0-9a-fA-F]+\")`.\n2. **Defined `uuid4` in `outlines/types/__init__.py`**:\n   - Matches UUID version 4 strings enforcing version digit `4` and variant bits `[89abAB]`:\n     ```python\n     Regex(\n         r\"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-\"\n         r\"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\"\n     )\n     ```\n3. **Defined `ipv4` in `outlines/types/__init__.py`**:\n   - Matches valid IPv4 addresses by validating that each octet is between 0-255 across exactly 4 octets separated by dots:\n     ```python\n     Regex(\n         r\"((25[0-5]|(2[0-4]|1[0-9]|[1-9]|)[0-9])\\.){3}\"\n         r\"(25[0-5]|(2[0-4]|1[0-9]|[1-9]|)[0-9])\"\n     )\n     ```\n4. **Order and Placement**:\n   - Defined after `whitespace = Regex(r\"\\s\")` and before `# Document-specific types`, in the exact order `hex_str`, `uuid4`, `ipv4`.\n5. **Tests**:\n   - Added test cases covering valid and invalid values for `hex_str`, `uuid4`, and `ipv4` in [tests/types/test_custom_types.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-f7rzk8nh/repo/tests/types/test_custom_types.py#L64-L92). All tests pass.\n",
+          "error": null,
+          "proxy_usage": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "f3",
+      "role": "worker",
+      "harness": "agy",
+      "model": "gemini-flash-agy",
+      "feature_ids": [
+        3
+      ],
+      "started": 1795975253.506763,
+      "ended": 1795975382.318867,
+      "busy_s": 128.7352991104126,
+      "usage": {
+        "input": 560333,
+        "cached_input": 472884,
+        "cache_write": 0,
+        "output": 2669,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 33
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": null,
+      "meter": null,
+      "token_source": "harness",
+      "cost_list": null,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [
+        2
+      ],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "shell": 21,
+        "read": 9,
+        "other": 1,
+        "edit": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "subagent_calls": 0,
+      "patch_lines": 3,
+      "patch_files": [
+        "outlines/types/__init__.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795975253.507336,
+          "ended": 1795975382.242635,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 560333,
+            "cached_input": 472884,
+            "cache_write": 0,
+            "output": 2669,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 33
+          },
+          "num_turns": 1,
+          "session_id": "8bb9b7c7-0709-4f83-a691-5d239fe0e779",
+          "nudge_reason": null,
+          "final_text_tail": "The `octal_str` type has been implemented in `outlines/types/__init__.py`.\n\n### Changes Made:\n- Added `# System-specific types` section header after document-specific types (`sentence`, `paragraph`) and before `email` in [outlines/types/__init__.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-yes_o7ne/repo/outlines/types/__init__.py#L55-L57).\n- Defined `octal_str = Regex(r\"0[oO][0-7]+\")`, matching standard Python octal literal format without whitespace handling.\n- Validated compatibility with standard `Term` operations (`matches`, `display_ascii_tree`, etc.) and Pydantic schema validation.\n",
+          "error": null,
+          "proxy_usage": null
+        }
+      ],
+      "error": null
+    }
+  ],
+  "grades": {
+    "own_f1": {
+      "1": {
+        "fid": 1,
+        "passed": false,
+        "exit_code": 2,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 1.8309271335601807,
+        "log": "/Users/vishesh/College/4-1/ASE/autose-s3/results/gemini_core/S0__agy__gemini-flash-agy__dottxt_ai_outlines_task_task1655_k2_f1-f3__r0/grading/own_f1.f1.log"
+      }
+    },
+    "own_f3": {
+      "3": {
+        "fid": 3,
+        "passed": false,
+        "exit_code": 2,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 1.1474690437316895,
+        "log": "/Users/vishesh/College/4-1/ASE/autose-s3/results/gemini_core/S0__agy__gemini-flash-agy__dottxt_ai_outlines_task_task1655_k2_f1-f3__r0/grading/own_f3.f3.log"
+      }
+    }
+  }
+}

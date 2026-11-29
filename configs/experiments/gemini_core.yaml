@@ -1,0 +1,28 @@
+# Gemini 3.8 Flash (low thinking) via agy on no-Docker host pools, mirroring qwen27b_core_pi/qwen27b_s4enc_pi (same 7 pools, seed and
+# bundles, timeouts and merge modes) so Gemini and Qwen3.8-27B results are comparable. Agents spread over the
+# 3 agy accounts (PARBENCH_AGY_SPREAD=1, configs/agy_accounts.yaml). agy cannot be read-guarded: run
+# `parbench audit-leak results/gemini_core` before using the results.
+name: gemini_core
+dataset: external/CooperBench/dataset
+subset: core
+k: [2]
+bundles_per_pool: 1
+seed: 0
+strategies: [S0, S1, S2, S3, S3@oracle, S4, S4@harness_native_encourage]
+harnesses: [agy]
+models: [gemini-flash-agy]
+repeats: 1
+agent_timeout_s: 4800
+max_turns: 100
+max_nudges: 1
+max_parallel_runs: 8
+grade_parallel: 2
+merge: {modes: [naive, union, llm]}
+pools:
+- pallets_click_task/task2800
+- pallets_jinja_task/task1559
+- pallets_jinja_task/task1621
+- dspy_task/task8563
+- openai_tiktoken_task/task0
+- llama_index_task/task17244
+- dottxt_ai_outlines_task/task1655
