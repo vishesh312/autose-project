@@ -1,0 +1,39 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..5833c47 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -44,15 +44,27 @@ datetime = Regex(rf"({date.pattern})(\s)({time.pattern})")
+ 
+ # Basic regex types
+ digit = Regex(r"\d")
++binary_str = Regex(r"0b[01]+")
+ char = Regex(r"\w")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
++hex_str = Regex(r"(0x|0X)?[0-9a-fA-F]+")
++uuid4 = Regex(
++    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89a-fA-F][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
++)
++ipv4 = Regex(
++    r"((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
++)
+ 
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+ paragraph = Regex(rf"{sentence.pattern}(?:\s+{sentence.pattern})*\n+")
+ 
+ 
++# System-specific types
++octal_str = Regex(r"0o[0-7]+")
++
++
+ # The following regex is FRC 5322 compliant and was found at:
+ # https://emailregex.com/
+ email = Regex(
+@@ -68,3 +80,6 @@ email = Regex(
+ isbn = Regex(
+     r"(?:ISBN(?:-1[03])?:? )?(?=[0-9X]{10}$|(?=(?:[0-9]+[- ]){3})[- 0-9X]{13}$|97[89][0-9]{10}$|(?=(?:[0-9]+[- ]){4})[- 0-9]{17}$)(?:97[89][- ]?)?[0-9]{1,5}[- ]?[0-9]+[- ]?[0-9]+[- ]?[0-9X]"
+ )
++
++# Matches US Social Security Numbers in the standard XXX-XX-XXXX format
++ssn = Regex(r"\d{3}-\d{2}-\d{4}")
