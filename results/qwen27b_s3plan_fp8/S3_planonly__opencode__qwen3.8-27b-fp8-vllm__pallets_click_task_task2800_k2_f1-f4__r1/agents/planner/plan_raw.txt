@@ -1,0 +1,28 @@
+
+
+Based on my analysis of the codebase:
+
+**Task f1**: The resource leak is in `_resolve_context` (src/click/shell_completion.py:532) — it creates contexts via `cli.make_context()` / `cmd.make_context()` without ever entering them as context managers, so `Context.__exit__` (src/click/core.py:473) → `close()` (src/click/core.py:605) never runs, leaving files opened by `File.convert` (src/click/types.py:737,752 — `ctx.call_on_close(...)`) unclosed. The fix wraps the three `make_context` calls in `with` statements. The PR also lists core.py, likely touching context lifecycle methods (`make_context`, `__exit__`, `close`, `scope`).
+
+**Task f4**: Adds `cleanup_timeout` to `Context.__init__` (src/click/core.py:265) with validation (ValueError for ≤ 0) and wraps cleanup in `Context.close()` (src/click/core.py:605) with a timeout. Shell completion's context creation in `_resolve_context` is updated to respect the timeout during cleanup.
+
+```json
+{
+  "tasks": [
+    {
+      "id": "f1",
+      "files": [
+        {"path": "src/click/shell_completion.py", "functions": ["_resolve_context", "ShellComplete.get_completions"], "confidence": "high"},
+        {"path": "src/click/core.py", "functions": ["Command.make_context", "Context.__exit__", "Context.close", "Context.scope"], "confidence": "low"}
+      ]
+    },
+    {
+      "id": "f4",
+      "files": [
+        {"path": "src/click/core.py", "functions": ["Context.__init__", "Context.close"], "confidence": "high"},
+        {"path": "src/click/shell_completion.py", "functions": ["_resolve_context", "ShellComplete.get_completions"], "confidence": "low"}
+      ]
+    }
+  ]
+}
+```
