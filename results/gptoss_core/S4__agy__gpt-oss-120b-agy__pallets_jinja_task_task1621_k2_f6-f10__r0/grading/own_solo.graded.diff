@@ -1,12 +1,17 @@
 diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
-index d7d9bd0..388c9f6 100644
+index d7d9bd0..fa788d1 100644
 --- a/src/jinja2/loaders.py
 +++ b/src/jinja2/loaders.py
-@@ -44,6 +44,82 @@ class BaseLoader:
-     `get_template` method that calls the loader's `load` method to get the
-     :class:`Template` object.
+@@ -39,6 +39,68 @@ def split_template_path(template: str) -> t.List[str]:
  
-+    Added support for optional path transformation and template aliasing.
+ 
+ class BaseLoader:
++    """Baseclass for all loaders. Subclass this and override `get_source` to
++    implement a custom loading mechanism. The environment provides a
++    `get_template` method that calls the loader's `load` method to get the
++    :class:`Template` object.
++
++    Added support for optional path transformation and aliasing.
 +    """
 +
 +    #: if set to `False` it indicates that the loader cannot provide access
@@ -16,48 +21,38 @@ index d7d9bd0..388c9f6 100644
 +    has_source_access = True
 +
 +    def __init__(self, path_transform: t.Optional[t.Callable[[str], str]] = None) -> None:
-+        """Initialize the loader.
++        """Initialize loader with optional path transformation.
 +
 +        Args:
-+            path_transform: Optional callable that receives the original template
-+                name and returns a transformed name. It is applied before any
-+                other processing (including alias resolution).
++            path_transform: Callable that receives a template name and returns
++                a transformed name. ``None`` disables transformation.
 +        """
 +        self.path_transform = path_transform
-+        # alias mapping: alias -> target template name
 +        self._aliases: t.Dict[str, str] = {}
 +
 +    def add_alias(self, alias: str, target: str) -> None:
-+        """Add a template alias.
++        """Register an alias for a template name.
 +
-+        Args:
-+            alias: The name used to refer to the template.
-+            target: The actual template name that will be loaded.
++        Alias resolution does not chain; the alias maps directly to the target.
 +        """
 +        self._aliases[alias] = target
 +
 +    def remove_alias(self, alias: str) -> None:
-+        """Remove a previously added alias. No error if alias does not exist."""
++        """Remove a previously registered alias if it exists."""
 +        self._aliases.pop(alias, None)
 +
-+    def _resolve_alias(self, name: str) -> str:
-+        """Resolve a name using the alias map without chaining."""
-+        return self._aliases.get(name, name)
++    def _prepare_template(self, name: str) -> str:
++        """Resolve alias then apply optional path transformation.
 +
-+    def _apply_path_transform(self, name: str) -> str:
-+        """Apply the optional path_transform callable if provided."""
-+        if self.path_transform is not None:
-+            return self.path_transform(name)
-+        return name
-+
-+    def _preprocess_template(self, template: str) -> str:
-+        """Resolve alias and then apply path transformation.
-+
-+        The order follows the specification: alias resolution first, then
-+        transformation.
++        The resulting name is used for the actual loading process.
 +        """
-+        name = self._resolve_alias(template)
-+        return self._apply_path_transform(name)
++        # Resolve alias first (no chaining)
++        if name in self._aliases:
++            name = self._aliases[name]
++        # Apply transformation if provided
++        if self.path_transform is not None:
++            name = self.path_transform(name)
++        return name
 +
 +    def get_source(
 +        self, environment: "Environment", template: str
@@ -66,10 +61,6 @@ index d7d9bd0..388c9f6 100644
 +        It's passed the environment and template name and has to return a
 +        tuple in the form ``(source, filename, uptodate)`` or raise a
 +        `TemplateNotFound` error if it can't locate the template.
-+
-+        The default implementation raises `TemplateNotFound`. Subclasses are
-+        expected to call ``self._preprocess_template`` before their own lookup
-+        logic.
 +        """
 +        if not self.has_source_access:
 +            raise RuntimeError(
@@ -77,110 +68,23 @@ index d7d9bd0..388c9f6 100644
 +            )
 +        raise TemplateNotFound(template)
 +
-+    """Baseclass for all loaders.  Subclass this and override `get_source` to
-+    implement a custom loading mechanism.  The environment provides a
-+    `get_template` method that calls the loader's `load` method to get the
-+    :class:`Template` object.
-+
-     A very basic example for a loader that looks up templates on the file
-     system could look like this::
- 
-@@ -180,7 +256,9 @@ class FileSystemLoader(BaseLoader):
+     """Baseclass for all loaders.  Subclass this and override `get_source` to
+     implement a custom loading mechanism.  The environment provides a
+     `get_template` method that calls the loader's `load` method to get the
+@@ -180,13 +242,11 @@ class FileSystemLoader(BaseLoader):
          searchpath: t.Union[str, os.PathLike, t.Sequence[t.Union[str, os.PathLike]]],
          encoding: str = "utf-8",
          followlinks: bool = False,
 +        path_transform: t.Optional[t.Callable[[str], str]] = None,
      ) -> None:
+-        if not isinstance(searchpath, abc.Iterable) or isinstance(searchpath, str):
+-            searchpath = [searchpath]
 +        super().__init__(path_transform)
-         if not isinstance(searchpath, abc.Iterable) or isinstance(searchpath, str):
-             searchpath = [searchpath]
- 
-@@ -191,7 +269,7 @@ class FileSystemLoader(BaseLoader):
-     def get_source(
-         self, environment: "Environment", template: str
-     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
--        pieces = split_template_path(template)
-+        pieces = split_template_path(self._preprocess_template(template))
-         for searchpath in self.searchpath:
-             filename = os.path.join(searchpath, *pieces)
-             f = open_if_exists(filename)
-@@ -269,7 +347,9 @@ class PackageLoader(BaseLoader):
-         package_name: str,
-         package_path: "str" = "templates",
-         encoding: str = "utf-8",
-+        path_transform: t.Optional[t.Callable[[str], str]] = None,
-     ) -> None:
-+        super().__init__(path_transform)
-         package_path = os.path.normpath(package_path).rstrip(os.path.sep)
- 
-         # normpath preserves ".", which isn't valid in zip paths.
-@@ -326,7 +406,7 @@ class PackageLoader(BaseLoader):
-     def get_source(
-         self, environment: "Environment", template: str
-     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
--        p = os.path.join(self._template_root, *split_template_path(template))
-+        p = os.path.join(self._template_root, *split_template_path(self._preprocess_template(template)))
-         up_to_date: t.Optional[t.Callable[[], bool]]
- 
-         if self._archive is None:
-@@ -401,15 +481,17 @@ class DictLoader(BaseLoader):
-     Because auto reloading is rarely useful this is disabled per default.
-     """
- 
--    def __init__(self, mapping: t.Mapping[str, str]) -> None:
-+    def __init__(self, mapping: t.Mapping[str, str], path_transform: t.Optional[t.Callable[[str], str]] = None) -> None:
-+        super().__init__(path_transform)
-         self.mapping = mapping
- 
-     def get_source(
-         self, environment: "Environment", template: str
-     ) -> t.Tuple[str, None, t.Callable[[], bool]]:
--        if template in self.mapping:
--            source = self.mapping[template]
--            return source, None, lambda: source == self.mapping.get(template)
-+        processed = self._preprocess_template(template)
-+        if processed in self.mapping:
-+            source = self.mapping[processed]
-+            return source, None, lambda: source == self.mapping.get(processed)
-         raise TemplateNotFound(template)
- 
-     def list_templates(self) -> t.List[str]:
-@@ -444,13 +526,17 @@ class FunctionLoader(BaseLoader):
-                 ]
-             ],
-         ],
-+        path_transform: t.Optional[t.Callable[[str], str]] = None,
-     ) -> None:
-+        super().__init__(path_transform)
-         self.load_func = load_func
- 
-     def get_source(
-         self, environment: "Environment", template: str
-     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
--        rv = self.load_func(template)
-+        # Apply alias and path transformation before loading
-+        processed = self._preprocess_template(template)
-+        rv = self.load_func(processed)
- 
-         if rv is None:
-             raise TemplateNotFound(template)
-@@ -461,6 +547,7 @@ class FunctionLoader(BaseLoader):
-         return rv
- 
- 
 +
- class PrefixLoader(BaseLoader):
-     """A loader that is passed a dict of loaders where each loader is bound
-     to a prefix.  The prefix is delimited from the template by a slash per
-@@ -483,8 +570,10 @@ class PrefixLoader(BaseLoader):
-         self.delimiter = delimiter
  
-     def get_loader(self, template: str) -> t.Tuple[BaseLoader, str]:
-+        # Apply alias and path transformation before extracting prefix
-+        processed = self._preprocess_template(template)
-         try:
--            prefix, name = template.split(self.delimiter, 1)
-+            prefix, name = processed.split(self.delimiter, 1)
-             loader = self.mapping[prefix]
-         except (ValueError, KeyError) as e:
-             raise TemplateNotFound(template) from e
+-        self.searchpath = [os.fspath(p) for p in searchpath]
+-        self.encoding = encoding
+-        self.followlinks = followlinks
+ 
+     def get_source(
+         self, environment: "Environment", template: str
