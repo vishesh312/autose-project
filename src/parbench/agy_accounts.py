@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -96,6 +97,9 @@ def _until(p: Path, pool: str = "gemini") -> float:
     return max(_read(_mark(p, pool)), _read(_mark(p, "login")))
 
 
+_RR, _RR_LOCK = -1, threading.Lock()  # PARBENCH_AGY_SPREAD round-robin state (one process)
+
+
 def pick(exclude: int | None = None, pool: str = "gemini") -> int:
     """First account not marked exhausted for `pool` (skipping `exclude`); if all are, the one that frees up first.
     Profiles without a login (scripts/agy_login_account.sh) are skipped: agy -p would wait 60 s for a sign-in."""
@@ -103,7 +107,14 @@ def pick(exclude: int | None = None, pool: str = "gemini") -> int:
     order = [i for i in range(len(ps)) if i != exclude and _signed_in(ps[i])]
     order = order or [0]
     free = [i for i in order if _until(ps[i], pool) <= now]
-    return free[0] if free else min(order, key=lambda i: _until(ps[i], pool))
+    if not free:
+        return min(order, key=lambda i: _until(ps[i], pool))
+    if os.environ.get("PARBENCH_AGY_SPREAD") == "1":  # spread parallel agents over the free accounts (round robin)
+        with _RR_LOCK:
+            global _RR
+            _RR += 1
+            return free[_RR % len(free)]
+    return free[0]
 
 
 def mark_exhausted(idx: int, seconds: int | None, pool: str = "gemini") -> None:
