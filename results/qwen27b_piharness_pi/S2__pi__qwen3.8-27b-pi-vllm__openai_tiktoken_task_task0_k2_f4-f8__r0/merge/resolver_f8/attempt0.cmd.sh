@@ -1,0 +1,1 @@
+pi --mode json --session-id "$PARBENCH_PI_SID" --model local/qwen3.8-pi --no-context-files --no-skills --no-extensions -na --tools "${PARBENCH_PI_TOOLS:-read,bash,edit,write}" "$(cat /scratch/manas_ase/tmp/parbench-host-qkqod8b9/work/resolver_f8.prompt0.md)" </dev/null
