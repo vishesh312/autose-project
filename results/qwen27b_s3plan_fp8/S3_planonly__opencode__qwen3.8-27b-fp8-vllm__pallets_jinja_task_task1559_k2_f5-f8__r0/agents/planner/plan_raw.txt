@@ -1,0 +1,43 @@
+
+
+Both tasks are fully contained in `src/jinja2/ext.py`:
+- f5: `InternationalizationExtension` (line 245) already has `parse()`, `_parse_block()`, `_trim_whitespace()`, `_make_node()`; validation methods go here. `GETTEXT_FUNCTIONS` (line 44) provides the reserved names.
+- f8: new `ConditionalI18nExtension` class plus module-level alias `conditional_i18n` (alongside existing aliases at lines 850-854). All needed nodes (`nodes.If`, `nodes.MarkSafeIfAutoescape`) already exist in `nodes.py`, the `ext.i18n.trimmed` policy exists in `defaults.py`, and `__init__.py` exports no extensions, so no other source files are touched.
+
+```json
+{
+  "tasks": [
+    {
+      "id": "f5",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "InternationalizationExtension.parse",
+            "InternationalizationExtension._validate_trans_variables",
+            "InternationalizationExtension._validate_trans_expression"
+          ],
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "id": "f8",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "ConditionalI18nExtension",
+            "ConditionalI18nExtension.parse",
+            "ConditionalI18nExtension._parse_block",
+            "ConditionalI18nExtension._trim_whitespace",
+            "ConditionalI18nExtension._make_conditional_node",
+            "conditional_i18n"
+          ],
+          "confidence": "high"
+        }
+      ]
+    }
+  ]
+}
+```
