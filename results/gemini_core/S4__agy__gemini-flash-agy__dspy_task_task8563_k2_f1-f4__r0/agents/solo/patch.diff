@@ -1,0 +1,185 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..b4fbe8e9 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,10 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -254,13 +257,64 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_tool_call_args(obj: Any) -> Any:
++    """Canonicalize tool call arguments for deterministic fingerprinting.
++
++    - Sort keys in dicts recursively.
++    - Convert tuples to lists.
++    - Trim leading/trailing whitespace from string values.
++    - Preserve numeric and boolean values without coercion.
++    """
++    if isinstance(obj, dict):
++        return {k: canonicalize_tool_call_args(v) for k, v in sorted(obj.items())}
++    elif isinstance(obj, (list, tuple)):
++        return [canonicalize_tool_call_args(v) for v in obj]
++    elif isinstance(obj, str):
++        return obj.strip()
++    return obj
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            canonical_args = canonicalize_tool_call_args(self.args)
++            canonical_obj = {"name": self.name, "args": canonical_args}
++            canonical_json = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++            fp = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", fp[:8])
++
++        def __setattr__(self, name: str, value: Any):
++            if name in ("fingerprint", "id") and hasattr(self, name) and getattr(self, name):
++                raise AttributeError(f"{name} is read-only")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except Exception:
++                return data
++        if isinstance(data, dict):
++            if "tool_calls" not in data and "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++        elif isinstance(data, list):
++            return {"tool_calls": data}
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..f617e99d 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -457,3 +457,100 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_tool_calls_validate_input_and_flexible_parsing():
++    # 1. Single object without outer tool_calls key
++    single_dict = {"name": "search", "args": {"query": "dspy"}}
++    res1 = ToolCalls.validate_input(single_dict)
++    assert res1 == {"tool_calls": [single_dict]}
++
++    tc1 = ToolCalls.model_validate(single_dict)
++    assert len(tc1.tool_calls) == 1
++    assert tc1.tool_calls[0].name == "search"
++    assert tc1.tool_calls[0].args == {"query": "dspy"}
++
++    # 2. Bare list of tool-call objects
++    bare_list = [
++        {"name": "search", "args": {"query": "foo"}},
++        {"name": "lookup", "args": {"id": 123}},
++    ]
++    res2 = ToolCalls.validate_input(bare_list)
++    assert res2 == {"tool_calls": bare_list}
++
++    tc2 = ToolCalls.model_validate(bare_list)
++    assert len(tc2.tool_calls) == 2
++    assert tc2.tool_calls[0].name == "search"
++    assert tc2.tool_calls[1].name == "lookup"
++
++    # 3. Canonical dictionary with tool_calls key
++    canonical_dict = {"tool_calls": [{"name": "foo", "args": {"x": 1}}]}
++    res3 = ToolCalls.validate_input(canonical_dict)
++    assert res3 == canonical_dict
++
++    tc3 = ToolCalls.model_validate(canonical_dict)
++    assert len(tc3.tool_calls) == 1
++    assert tc3.tool_calls[0].name == "foo"
++
++    # 4. JSON strings
++    json_single_str = '{"name": "foo", "args": {"x": 1}}'
++    res4 = ToolCalls.validate_input(json_single_str)
++    assert res4 == {"tool_calls": [{"name": "foo", "args": {"x": 1}}]}
++    tc4 = ToolCalls.model_validate(json_single_str)
++    assert len(tc4.tool_calls) == 1
++
++    json_list_str = '[{"name": "foo", "args": {"x": 1}}]'
++    res5 = ToolCalls.validate_input(json_list_str)
++    assert res5 == {"tool_calls": [{"name": "foo", "args": {"x": 1}}]}
++    tc5 = ToolCalls.model_validate(json_list_str)
++    assert len(tc5.tool_calls) == 1
++
++    json_full_str = '{"tool_calls": [{"name": "foo", "args": {"x": 1}}]}'
++    res6 = ToolCalls.validate_input(json_full_str)
++    assert res6 == {"tool_calls": [{"name": "foo", "args": {"x": 1}}]}
++
++    # 5. Non-JSON string should be returned unchanged
++    non_json_str = "not a valid json string {"
++    res7 = ToolCalls.validate_input(non_json_str)
++    assert res7 == non_json_str
++
++
++def test_tool_call_fingerprint_and_id():
++    # 1. Deterministic fingerprinting regardless of argument key order and whitespace
++    tc1 = ToolCalls.ToolCall(name="search", args={"query": " hello world ", "filter": "active", "limit": 10})
++    tc2 = ToolCalls.ToolCall(name="search", args={"limit": 10, "filter": "active", "query": "hello world"})
++    assert tc1.fingerprint == tc2.fingerprint
++    assert tc1.id == tc2.id
++    assert len(tc1.fingerprint) == 64
++    assert len(tc1.id) == 8
++    assert tc1.fingerprint.startswith(tc1.id)
++
++    # 2. Tuple to list canonicalization
++    tc3 = ToolCalls.ToolCall(name="calc", args={"vals": (1, 2, 3)})
++    tc4 = ToolCalls.ToolCall(name="calc", args={"vals": [1, 2, 3]})
++    assert tc3.fingerprint == tc4.fingerprint
++
++    # 3. Preserves types (int, float, bool)
++    tc_bool = ToolCalls.ToolCall(name="flag", args={"active": True})
++    tc_int = ToolCalls.ToolCall(name="flag", args={"active": 1})
++    assert tc_bool.fingerprint != tc_int.fingerprint
++
++    # 4. Fingerprint includes tool name
++    tc_diff_name = ToolCalls.ToolCall(name="other_flag", args={"active": True})
++    assert tc_bool.fingerprint != tc_diff_name.fingerprint
++
++    # 5. from_dict_list sets fingerprint and id
++    calls = ToolCalls.from_dict_list([
++        {"name": "search", "args": {"q": "test"}},
++        {"name": "search", "args": {"q": " test "}},
++    ])
++    assert len(calls.tool_calls) == 2
++    assert calls.tool_calls[0].fingerprint == calls.tool_calls[1].fingerprint
++    assert calls.tool_calls[0].id == calls.tool_calls[1].id
++
++    # 6. Read-only attributes
++    with pytest.raises(AttributeError):
++        calls.tool_calls[0].fingerprint = "modified"
++
++    with pytest.raises(AttributeError):
++        calls.tool_calls[0].id = "modified"
