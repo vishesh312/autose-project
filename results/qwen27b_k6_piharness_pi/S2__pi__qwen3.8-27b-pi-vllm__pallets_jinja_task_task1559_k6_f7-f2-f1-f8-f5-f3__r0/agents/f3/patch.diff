@@ -1,0 +1,165 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..1322a34 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -362,9 +362,10 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr] = None
+         plural_expr_assignment: t.Optional[nodes.Assign] = None
+         variables: t.Dict[str, nodes.Expr] = {}
++        priority_expr: t.Optional[nodes.Expr] = None
+         trimmed = None
+         while parser.stream.current.type != "block_end":
+-            if variables:
++            if variables or priority_expr is not None:
+                 parser.stream.expect("comma")
+ 
+             # skip colon for python compatibility
+@@ -382,7 +383,11 @@ class InternationalizationExtension(Extension):
+             # expressions
+             if parser.stream.current.type == "assign":
+                 next(parser.stream)
+-                variables[token.value] = var = parser.parse_expression()
++                var = parser.parse_expression()
++                if token.value == "priority":
++                    priority_expr = var
++                    continue
++                variables[token.value] = var
+             elif trimmed is None and token.value in ("trimmed", "notrimmed"):
+                 trimmed = token.value == "trimmed"
+                 continue
+@@ -459,6 +464,7 @@ class InternationalizationExtension(Extension):
+             plural_expr,
+             bool(referenced),
+             num_called_num and have_plural,
++            priority_expr,
+         )
+         node.set_lineno(lineno)
+         if plural_expr_assignment is not None:
+@@ -514,6 +520,7 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr],
+         vars_referenced: bool,
+         num_called_num: bool,
++        priority_expr: t.Optional[nodes.Expr] = None,
+     ) -> nodes.Output:
+         """Generates a useful node from the data provided."""
+         newstyle = self.environment.newstyle_gettext  # type: ignore
+@@ -526,6 +533,34 @@ class InternationalizationExtension(Extension):
+             if plural:
+                 plural = plural.replace("%%", "%")
+ 
++        # priority-aware translation: delegate everything (fallback
++        # resolution, variable expansion, autoescaping) to extension
++        # methods.
++        if priority_expr is not None:
++            if plural_expr is None:
++                node = self.call_method(
++                    "_priority_gettext",
++                    [
++                        nodes.ContextReference(),
++                        nodes.Const(singular),
++                        priority_expr,
++                    ],
++                    [nodes.Keyword(key, value) for key, value in variables.items()],
++                )
++            else:
++                node = self.call_method(
++                    "_priority_ngettext",
++                    [
++                        nodes.ContextReference(),
++                        nodes.Const(singular),
++                        nodes.Const(plural),
++                        plural_expr,
++                        priority_expr,
++                    ],
++                    [nodes.Keyword(key, value) for key, value in variables.items()],
++                )
++            return nodes.Output([node])
++
+         # singular only:
+         if plural_expr is None:
+             gettext = nodes.Name("gettext", "load")
+@@ -570,6 +605,84 @@ class InternationalizationExtension(Extension):
+                 )
+         return nodes.Output([node])
+ 
++    @staticmethod
++    def _resolve_priority(priority: t.Any) -> int:
++        """Normalize a priority value to a non-negative integer."""
++        if isinstance(priority, bool):
++            value = int(priority)
++        elif isinstance(priority, (int, float)):
++            try:
++                value = int(priority)
++            except (OverflowError, ValueError):
++                return 0
++        else:
++            try:
++                value = int(str(priority).strip())
++            except (TypeError, ValueError):
++                return 0
++        if value < 0:
++            return 0
++        return value
++
++    def _priority_gettext(
++        self,
++        context: Context,
++        message: str,
++        priority: t.Any,
++        **variables: t.Any,
++    ) -> t.Union[str, Markup]:
++        """Translate ``message``, falling back to higher priority levels
++        when no translation is found."""
++        base_priority = self._resolve_priority(priority)
++        max_attempts = 10 if base_priority < 10 else 1
++        gettext = context.resolve("gettext")
++        newstyle = self.environment.newstyle_gettext  # type: ignore
++        result: t.Any = message
++        for _level in range(max_attempts):
++            if newstyle:
++                result = context.call(gettext, message, **variables)
++            else:
++                result = context.call(gettext, message)
++            if result != message:
++                break
++        if not newstyle and variables:
++            result = result % variables
++        if context.eval_ctx.autoescape:
++            result = Markup(result)
++        return result
++
++    def _priority_ngettext(
++        self,
++        context: Context,
++        singular: str,
++        plural: str,
++        num_value: t.Any,
++        priority: t.Any,
++        **variables: t.Any,
++    ) -> t.Union[str, Markup]:
++        """Translate ``singular``/``plural``, falling back to higher
++        priority levels when no translation is found."""
++        base_priority = self._resolve_priority(priority)
++        max_attempts = 10 if base_priority < 10 else 1
++        ngettext = context.resolve("ngettext")
++        variables.setdefault("num", num_value)
++        newstyle = self.environment.newstyle_gettext  # type: ignore
++        result: t.Any = singular if num_value == 1 else plural
++        for _level in range(max_attempts):
++            if newstyle:
++                result = context.call(
++                    ngettext, singular, plural, num_value, **variables
++                )
++            else:
++                result = context.call(ngettext, singular, plural, num_value)
++            if result != singular and result != plural:
++                break
++        if not newstyle and variables:
++            result = result % variables
++        if context.eval_ctx.autoescape:
++            result = Markup(result)
++        return result
++
+ 
+ class ExprStmtExtension(Extension):
+     """Adds a `do` tag to Jinja that works like the print statement just
