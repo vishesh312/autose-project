@@ -1,0 +1,58 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..ab791d7 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -48,6 +48,36 @@ class TextBlock(BaseModel):
+     text: str
+ 
+ 
++def normalize_image_bytes(
++    image_bytes: bytes,
++) -> tuple[bytes, bytes]:
++    """Normalize image bytes, handling the case where the image is already
++    base64-encoded.
++
++    Args:
++        image_bytes (bytes): raw image bytes or base64-encoded image bytes.
++
++    Returns:
++        A tuple ``(encoded_image, decoded_for_guessing)`` where
++        ``encoded_image`` is always the base64-encoded image bytes and
++        ``decoded_for_guessing`` is the raw, decoded image bytes suitable
++        for MIME type guessing (the original raw bytes when the input was
++        raw, or the decoded bytes when the input was already base64-encoded).
++    """
++    decoded_bytes: bytes | None = None
++    try:
++        decoded_bytes = base64.b64decode(image_bytes, validate=True)
++    except Exception:
++        decoded_bytes = None
++
++    if decoded_bytes is not None:
++        # input is already base64-encoded: keep it as-is, but provide the
++        # decoded bytes for MIME type guessing.
++        return image_bytes, decoded_bytes
++
++    return base64.b64encode(image_bytes), image_bytes
++
++
+ class ImageBlock(BaseModel):
+     block_type: Literal["image"] = "image"
+     image: bytes | None = None
+@@ -75,12 +105,13 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        encoded_image, decoded_for_guessing = normalize_image_bytes(self.image)
++        self.image = encoded_image
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            guess = filetype.guess(decoded_for_guessing)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
+-
+         return self
+ 
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
