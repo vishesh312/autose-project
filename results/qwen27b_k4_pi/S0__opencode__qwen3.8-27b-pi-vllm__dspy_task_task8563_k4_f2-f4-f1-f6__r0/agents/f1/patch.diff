@@ -1,0 +1,54 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..266fb18c 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,6 @@
+ import asyncio
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -261,6 +262,42 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @classmethod
++    def validate_input(cls, data: Any) -> dict[str, Any] | list[Any] | str:
++        """Normalize varied LM tool-call output formats into the canonical structure.
++
++        Language models frequently return tool calls in formats that deviate from the
++        canonical ``{"tool_calls": [{"name": ..., "args": ...}, ...]}`` schema, e.g. a single
++        ``{"name": ..., "args": ...}`` object, a bare list of such objects, or a JSON string.
++        This method parses and normalizes all such variations so downstream tool execution can
++        rely on a single, consistent shape.
++
++        Args:
++            data: The raw value received for a ``dspy.ToolCalls`` field.
++
++        Returns:
++            The normalized data as plain Python structures: a dict with a ``tool_calls`` key,
++            a list of tool-call dicts, or the original string when it cannot be parsed as JSON.
++        """
++        if isinstance(data, str):
++            stripped = data.strip()
++            try:
++                data = json.loads(stripped)
++            except (json.JSONDecodeError, ValueError):
++                return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.

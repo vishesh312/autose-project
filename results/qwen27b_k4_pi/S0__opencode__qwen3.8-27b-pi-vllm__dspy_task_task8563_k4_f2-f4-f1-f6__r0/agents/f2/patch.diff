@@ -1,0 +1,296 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..11593463 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,9 @@
++import ast
+ import asyncio
+ import inspect
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -261,6 +263,30 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        """Normalize raw input into the `{"tool_calls": [...]}` structure before validation.
++
++        Accepts a `ToolCalls` instance, a dict with a `tool_calls` key (or a single tool call dict
++        with `name` and `args`), a list of tool call dicts, or a string of Python-style calls
++        (e.g. `search(q="nlp")`), which is parsed by `parse_python_calls`.
++        """
++        if isinstance(data, cls):
++            return data
++        if isinstance(data, str):
++            return parse_python_calls(data)
++        if isinstance(data, list):
++            return {"tool_calls": data}
++        if isinstance(data, dict):
++            if "tool_calls" not in data and "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++        raise ValueError(
++            "Invalid input for ToolCalls: expected a Python-style call string, a dict with a 'tool_calls' "
++            f"key, or a list of tool call dicts, got {type(data).__name__}."
++        )
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -310,6 +336,121 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _extract_literal_value(node: ast.AST) -> Any:
++    """Recursively convert an AST node of the allowed literal subset into a JSON-compatible value.
++
++    Allowed nodes: `Constant` (strings, numbers, bools, `None`), `Dict`, `List`, `Tuple`
++    (recursively), and `UnaryOp` (`+`/`-`) on numeric constants.
++
++    Raises:
++        ValueError: If the node is not part of the allowed literal subset.
++    """
++    if isinstance(node, ast.Constant):
++        value = node.value
++        if value is None or isinstance(value, (str, int, float)):
++            return value
++        raise ValueError("Only string, number, bool, and None literals are allowed.")
++    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
++        operand = node.operand
++        if (
++            not isinstance(operand, ast.Constant)
++            or not isinstance(operand.value, (int, float))
++            or isinstance(operand.value, bool)
++        ):
++            raise ValueError("Unary operators can only be applied to number literals.")
++        return -operand.value if isinstance(node.op, ast.USub) else operand.value
++    if isinstance(node, (ast.List, ast.Tuple)):
++        # Tuples are converted to lists for JSON compatibility.
++        return [_extract_literal_value(elt) for elt in node.elts]
++    if isinstance(node, ast.Dict):
++        result = {}
++        for key_node, value_node in zip(node.keys, node.values, strict=True):
++            if key_node is None:
++                raise ValueError("Dictionary unpacking is not supported in dict literals.")
++            key = _extract_literal_value(key_node)
++            if not isinstance(key, (str, int, float)) or isinstance(key, bool):
++                raise ValueError("Only string or number keys are allowed in dict literals.")
++            # Normalize keys to strings, matching JSON object semantics.
++            result[str(key) if not isinstance(key, str) else key] = _extract_literal_value(value_node)
++        return result
++    raise ValueError("Only literal values are allowed.")
++
++
++def _extract_callee_name(node: ast.expr) -> str:
++    """Extract the tool name from a call's callee, allowing `foo` and `pkg.foo` (both map to `foo`)."""
++    if isinstance(node, ast.Name):
++        return node.id
++    if isinstance(node, ast.Attribute):
++        return node.attr
++    raise ValueError("Tool names must be simple identifiers, e.g. `search` or `pkg.search`.")
++
++
++def parse_python_calls(text: str) -> dict:
++    """Parse Python-style function call(s) from a string into a normalized tool calls dict.
++
++    This is a minimal, safe, AST-based parser that does not evaluate the input. It accepts one or
++    more top-level function calls (each on its own line or separated by `;`), where all arguments
++    must be keyword arguments with literal values (strings, numbers, bools, `None`, and
++    dict/list/tuple of literals).
++
++    Args:
++        text: A string containing one or more Python-style calls, e.g. `search(q="nlp")` or
++            `search(q="nlp")\ntranslate(text="hola", lang="es")`.
++
++    Returns:
++        A dict of the form `{"tool_calls": [{"name": ..., "args": {...}}, ...]}` with the calls in
++        source order. Tuples are converted to lists and dict keys are normalized to strings for
++        JSON compatibility.
++
++    Raises:
++        ValueError: With a short, actionable message if the input is outside the allowed subset.
++
++    Example:
++
++        ```python
++        parse_python_calls('search(q="nlp")')
++        # {'tool_calls': [{'name': 'search', 'args': {'q': 'nlp'}}]}
++
++        parse_python_calls('translate(text="hola", lang="es"); summarize(max_len=-1)')
++        # {'tool_calls': [
++        #     {'name': 'translate', 'args': {'text': 'hola', 'lang': 'es'}},
++        #     {'name': 'summarize', 'args': {'max_len': -1}},
++        # ]}
++        ```
++    """
++    if not isinstance(text, str):
++        raise ValueError(f"Expected a string of Python-style tool calls, got {type(text).__name__}.")
++
++    try:
++        module = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Invalid Python syntax in tool call string: {e.msg}") from None
++
++    tool_calls = []
++    for stmt in module.body:
++        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
++            raise ValueError("Only top-level function call expressions are allowed.")
++        call = stmt.value
++        name = _extract_callee_name(call.func)
++        if call.args:
++            raise ValueError(
++                "Only keyword arguments supported; found positional. Use keyword arguments, e.g. search(q='nlp')."
++            )
++        args = {}
++        for kw in call.keywords:
++            if kw.arg is None:
++                raise ValueError("Dictionary unpacking (**kwargs) is not supported.")
++            if kw.arg in args:
++                raise ValueError(f"Duplicate argument '{kw.arg}' is not allowed.")
++            args[kw.arg] = _extract_literal_value(kw.value)
++        tool_calls.append({"name": name, "args": args})
++
++    if not tool_calls:
++        raise ValueError("No tool calls found in input.")
++
++    return {"tool_calls": tool_calls}
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..4d41711c 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -457,3 +457,124 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_parse_python_calls_single_call():
++    """Test parsing a single Python-style call."""
++    from dspy.adapters.types.tool import parse_python_calls
++
++    result = parse_python_calls('search(q="nlp")')
++    assert result == {"tool_calls": [{"name": "search", "args": {"q": "nlp"}}]}
++
++
++def test_parse_python_calls_multiple_calls_in_source_order():
++    """Test that multiple calls (newline and `;` separated) are returned in source order."""
++    from dspy.adapters.types.tool import parse_python_calls
++
++    text = 'translate(text="hola", lang="es")\nsummarize(max_len=-1); get_time()'
++    result = parse_python_calls(text)
++    assert result == {
++        "tool_calls": [
++            {"name": "translate", "args": {"text": "hola", "lang": "es"}},
++            {"name": "summarize", "args": {"max_len": -1}},
++            {"name": "get_time", "args": {}},
++        ]
++    }
++
++
++def test_parse_python_calls_literals():
++    """Test the allowed literal subset, including nested structures and unary minus."""
++    from dspy.adapters.types.tool import parse_python_calls
++
++    result = parse_python_calls(
++        'fn(items=(1, 2.5, "x"), cfg={"a": [1, (2, "x")], "b": None, 3: True}, flag=True, none_val=None)'
++    )
++    assert result == {
++        "tool_calls": [
++            {
++                "name": "fn",
++                "args": {
++                    "items": [1, 2.5, "x"],
++                    "cfg": {"a": [1, [2, "x"]], "b": None, "3": True},
++                    "flag": True,
++                    "none_val": None,
++                },
++            }
++        ]
++    }
++
++
++def test_parse_python_calls_dotted_callee():
++    """Test that dotted callees use the last attribute as the tool name."""
++    from dspy.adapters.types.tool import parse_python_calls
++
++    assert parse_python_calls("pkg.foo(x=1)") == {"tool_calls": [{"name": "foo", "args": {"x": 1}}]}
++
++
++@pytest.mark.parametrize(
++    "text",
++    [
++        "foo(1, 2)",  # positional args
++        "foo(x=bar)",  # name
++        "foo(x=inner())",  # nested call
++        "foo(x=lambda: 1)",  # lambda
++        "foo(x=[i for i in range(3)])",  # comprehension
++        "foo(x=attr.value)",  # attribute as value
++        'foo(x=f"str")',  # f-string
++        "foo(**kwargs)",  # dict unpacking
++        "foo(x=1, x=2)",  # duplicate kwarg
++        "foo(x=b'bytes')",  # non-JSON literal
++        "x = foo(x=1)",  # non-call statement
++        "import os",  # import
++        "foo(x=1) + 2",  # binary op at top level
++    ],
++)
++def test_parse_python_calls_rejects_non_subset(text):
++    """Test that everything outside the allowed subset raises a ValueError."""
++    from dspy.adapters.types.tool import parse_python_calls
++
++    with pytest.raises(ValueError):
++        parse_python_calls(text)
++
++
++def test_parse_python_calls_positional_error_message():
++    """Test the error message for positional args suggests keywords."""
++    from dspy.adapters.types.tool import parse_python_calls
++
++    with pytest.raises(ValueError, match="Only keyword arguments supported"):
++        parse_python_calls("foo(1, 2)")
++
++
++def test_parse_python_calls_empty_input():
++    """Test that empty input raises a ValueError."""
++    from dspy.adapters.types.tool import parse_python_calls
++
++    with pytest.raises(ValueError):
++        parse_python_calls("")
++
++
++def test_tool_calls_validate_input_from_python_call_string():
++    """Test that ToolCalls accepts a Python-style call string via validate_input."""
++    tool_calls = ToolCalls.model_validate('search(q="nlp")')
++    assert tool_calls == ToolCalls(tool_calls=[ToolCalls.ToolCall(name="search", args={"q": "nlp"})])
++
++
++def test_tool_calls_validate_input_from_dict_and_list():
++    """Test that dict/list JSON structures still work, including a single call dict."""
++    assert ToolCalls.model_validate({"tool_calls": [{"name": "a", "args": {"x": 1}}]}) == ToolCalls(
++        tool_calls=[ToolCalls.ToolCall(name="a", args={"x": 1})]
++    )
++    assert ToolCalls.model_validate([{"name": "a", "args": {"x": 1}}]) == ToolCalls(
++        tool_calls=[ToolCalls.ToolCall(name="a", args={"x": 1})]
++    )
++    assert ToolCalls.model_validate({"name": "a", "args": {"x": 1}}) == ToolCalls(
++        tool_calls=[ToolCalls.ToolCall(name="a", args={"x": 1})]
++    )
++
++
++def test_tool_calls_validate_input_passthrough_and_invalid():
++    """Test instance passthrough and that unsupported types raise."""
++    original = ToolCalls(tool_calls=[])
++    assert ToolCalls.validate_input(original) is original
++    with pytest.raises(ValueError):
++        ToolCalls.model_validate(42)

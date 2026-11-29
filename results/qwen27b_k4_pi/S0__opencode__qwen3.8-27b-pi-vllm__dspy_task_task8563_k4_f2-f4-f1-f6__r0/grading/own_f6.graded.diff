@@ -1,0 +1,89 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..2a76a50d 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,9 @@
+ import asyncio
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -309,6 +311,74 @@ class ToolCalls(Type):
+             }
+         ]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            # Try to extract a code-fenced block first (e.g. ```json ... ```)
++            fenced = _extract_code_fence(data)
++            if fenced is not None:
++                try:
++                    parsed = json.loads(fenced)
++                    return _normalize_to_tool_calls_dict(parsed)
++                except (json.JSONDecodeError, ValueError):
++                    pass
++            # Fall back to trying to parse the whole string as JSON
++            try:
++                parsed = json.loads(data)
++                return _normalize_to_tool_calls_dict(parsed)
++            except (json.JSONDecodeError, ValueError):
++                pass
++            # Non-breaking: leave the original string unchanged
++            return data
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        return data
++
++
++def _extract_code_fence(text: str) -> str | None:
++    """Extract the content of the first code-fenced block in the text.
++
++    Accepts ``` with an optional language tag (e.g. ```json, ```JSON, or plain ```).
++    Returns the inner content (whitespace-trimmed), or None if no fence is found.
++    Only the first fenced block is considered.
++    """
++    first_fence = text.find("```")
++    if first_fence == -1:
++        return None
++    rest = text[first_fence + 3:]
++    # Skip the language tag line (if any) — it shares the line with the opening fence
++    newline = rest.find("\n")
++    if newline != -1:
++        rest = rest[newline + 1:]
++    close_fence = rest.find("```")
++    if close_fence == -1:
++        return None
++    return rest[:close_fence].strip()
++
++
++def _normalize_to_tool_calls_dict(parsed: Any) -> Any:
++    """Normalize parsed JSON into a dict with a 'tool_calls' key for ToolCalls validation."""
++    if isinstance(parsed, list):
++        return {"tool_calls": parsed}
++    if isinstance(parsed, dict):
++        if "tool_calls" in parsed:
++            return parsed
++        return {"tool_calls": [parsed]}
++    return parsed
++
+ 
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
