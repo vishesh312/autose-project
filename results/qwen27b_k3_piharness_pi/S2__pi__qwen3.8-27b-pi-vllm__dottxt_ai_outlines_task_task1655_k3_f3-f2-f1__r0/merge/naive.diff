@@ -1,0 +1,46 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..d46bfd4 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -37,6 +37,7 @@ from outlines.types.dsl import (
+ string = Regex(r'"[^"]*"')
+ integer = Regex(r"[+-]?(0|[1-9][0-9]*)")
+ boolean = Regex("(True|False)")
++binary_str = Regex(r"0b[01]+")
+ number = Regex(rf"{integer.pattern}(\.[0-9]+)?([eE][+-][0-9]+)?")
+ date = Regex(r"(\d{4})-(0[1-9]|1[0-2])-([0-2][0-9]|3[0-1])")
+ time = Regex(r"([0-1][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])")
+@@ -48,11 +49,33 @@ char = Regex(r"\w")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
+ 
++# Hexadecimal strings with optional "0x" prefix
++hex_str = Regex(r"0x[0-9a-fA-F]+|[0-9a-fA-F]+")
++
++# UUID version 4
++uuid4 = Regex(
++    r"[0-9a-fA-F]{8}-"
++    r"[0-9a-fA-F]{4}-"
++    r"4[0-9a-fA-F]{3}-"
++    r"[89a-fA-F][0-9a-fA-F]{3}-"
++    r"[0-9a-fA-F]{12}"
++)
++
++# IPv4 addresses (each octet 0-255)
++ipv4 = Regex(
++    r"(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}"
++    r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
++)
++
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+ paragraph = Regex(rf"{sentence.pattern}(?:\s+{sentence.pattern})*\n+")
+ 
+ 
++# System-specific types
++octal_str = Regex(r"0[oO][0-7]+")
++
++
+ # The following regex is FRC 5322 compliant and was found at:
+ # https://emailregex.com/
+ email = Regex(
