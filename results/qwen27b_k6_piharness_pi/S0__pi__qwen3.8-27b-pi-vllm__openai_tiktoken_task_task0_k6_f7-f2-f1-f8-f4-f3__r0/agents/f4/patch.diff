@@ -1,0 +1,34 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..b966d43 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,8 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -121,6 +122,9 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
++            if chunk_size is not None:
++                chunks = [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
++                return [self._core_bpe.encode(chunk, allowed_special) for chunk in chunks]
+             return self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+@@ -130,6 +134,9 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
++            if chunk_size is not None:
++                chunks = [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
++                return [self._core_bpe.encode(chunk, allowed_special) for chunk in chunks]
+             return self._core_bpe.encode(text, allowed_special)
+ 
+     def encode_to_numpy(
