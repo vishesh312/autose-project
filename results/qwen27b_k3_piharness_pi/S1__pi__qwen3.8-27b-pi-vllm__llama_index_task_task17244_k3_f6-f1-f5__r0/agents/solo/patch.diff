@@ -1,0 +1,108 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..4a611f8 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import base64
++import string
+ from enum import Enum
+ from io import BytesIO
+ from typing import (
+@@ -55,6 +56,7 @@ class ImageBlock(BaseModel):
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
+     detail: str | None = None
++    encoding: Literal["base64", "raw"] = "base64"
+ 
+     @field_validator("url", mode="after")
+     @classmethod
+@@ -75,14 +77,85 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        # Detect whether the image is already base64-encoded by attempting
++        # to decode it. We only consider the input already encoded when it
++        # decodes cleanly *and* its bytes look like a base64 payload (to
++        # avoid mistaking raw image bytes for base64).
++        image_bytes = self.image
++        decoded = None
++        try:
++            maybe_decoded = base64.b64decode(image_bytes, validate=True)
++            if self._looks_like_base64(image_bytes):
++                decoded = maybe_decoded
++        except Exception:
++            decoded = None
++
++        is_already_b64 = decoded is not None
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            # Guess the mimetype using the decoded bytes when the input is
++            # already base64-encoded, otherwise use the raw bytes directly.
++            guess_input = decoded if is_already_b64 else image_bytes
++            guess = filetype.guess(guess_input)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
++        if self.encoding == "raw":
++            # Keep raw bytes unless the input was already base64 and we want
++            # to store raw; in that case decode it back to raw bytes.
++            if is_already_b64:
++                self.image = decoded
++        else:
++            if not is_already_b64:
++                self.image = base64.b64encode(self.image)
++            # else: already base64-encoded, keep it as is
+ 
+         return self
+ 
++    @staticmethod
++    def _looks_like_base64(data: bytes) -> bool:
++        """Check whether the given bytes look like a base64-encoded payload."""
++        if not data:
++            return False
++        stripped = data.strip()
++        if stripped == b"":
++            return False
++        if len(stripped) % 4 != 0:
++            return False
++        allowed = set(string.ascii_letters.encode()) | set(string.digits.encode()) | set(b"+/=")
++        return all(b in allowed for b in stripped)
++
++    def get_image_mimetype(self) -> str | None:
++        """Lazily resolve (and cache) the image's MIME type.
++
++        Returns the explicitly set ``image_mimetype`` if present, otherwise
++        guesses it using ``filetype`` and caches the result on
++        ``self.image_mimetype`` for future accesses.
++        """
++        if self.image_mimetype:
++            return self.image_mimetype
++
++        candidate = None
++        if self.image is not None:
++            # The image field may hold raw bytes (encoding="raw") or
++            # base64-encoded bytes; guess using whichever form filetype can
++            # recognise.
++            candidate = self.image
++            try:
++                decoded = base64.b64decode(self.image, validate=True)
++                if self._looks_like_base64(self.image):
++                    candidate = decoded
++            except Exception:
++                candidate = self.image
++        elif self.path is not None:
++            candidate = self.path.read_bytes()
++
++        if candidate is not None:
++            guess = filetype.guess(candidate)
++            if guess:
++                self.image_mimetype = guess.mime
++
++        return self.image_mimetype
++
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+         """Resolve an image such that PIL can read it.
+ 
