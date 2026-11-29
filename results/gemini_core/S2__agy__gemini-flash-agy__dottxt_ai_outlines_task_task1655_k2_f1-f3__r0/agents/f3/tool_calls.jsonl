@@ -1,0 +1,36 @@
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "git status"}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 100, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/outlines/types/__init__.py", "StartLine": 1}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "git grep -i \"octal\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "pytest tests/test_types.py"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "which pytest; which python; which python3; find / -name pytest 2>/dev/null"}, "ok": null, "ts": null}
+{"name": "manage_task", "kind": "other", "args": {"Action": "kill", "TaskId": "9a5d02cd-1560-4918-a068-ddd43518a966/task-12"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "/usr/local/bin/python3 -m pytest tests/test_types.py"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "ls tests"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "ls tests/types"}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 100, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/tests/types/test_custom_types.py", "StartLine": 1}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "/usr/local/bin/python3 -m pytest tests/types/test_custom_types.py"}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 50, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/outlines/types/dsl.py", "StartLine": 1}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 110, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/tests/types/test_custom_types.py", "StartLine": 95}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "/usr/local/bin/python3 -m pytest tests/types/"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "/usr/local/bin/python3 -W ignore -m pytest tests/types/test_dsl.py"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "git grep -n \"matches(\""}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 165, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/outlines/types/dsl.py", "StartLine": 140}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "python3 -c \"import ast; print(ast.parse('0o755'))\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "python3 -c \"import ast; [ast.parse(x) for x in ['0o0', '0O0', '0o7', '0o12345670', '0o_123']]\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "python3 -c \"import ast; [ast.parse(x) for x in ['0o', '0o8', '755', '0755', '0o_']]\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "python3 -c \"import ast; [ast.parse(x) for x in ['0o_1', '0o1_', '0o1__2']]\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "python3 -c \"import ast; print(ast.parse('0o_1'))\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "git log -n 5 -p outlines/types/__init__.py"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "python3 -c \"\nimport re\nfrom outlines.types.dsl import Regex\n\noctal_str = Regex(r'0[oO][0-7]+')\nassert octal_str.matches('0o755') == True\nassert octal_str.matches('755') == False\nassert octal_str.matches('0O755') == True\nassert octal_str.matches('0o0') == True\nassert octal_str.matches('0o') == False\nassert octal_str.matches('0o8') == False\nassert octal_str.matches(' 0o755') == False\nassert octal_str.matches('0o755 ') == False\n\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "python3 -c \"\nfrom outlines.types.dsl import Regex\nfrom pydantic import BaseModel, ValidationError\n\noctal_str = Regex(r'0[oO][0-7]+')\n\nclass FilePermission(BaseModel):\n    mode: octal_str\n\nperm = FilePermission(mode='0o644')\nassert perm.mode == '0o644'\n\ntry:\n    FilePermission(mode='644')\n    assert False, 'Should have raised ValidationError'\nexcept ValidationError:\n    pass\n\nschema = FilePermission.model_json_schema()\nprint(schema)\n\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "git grep -i \"__all__\""}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 40, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/outlines/__init__.py", "StartLine": 1}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 83, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/outlines/__init__.py", "StartLine": 40}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 70, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/outlines/types/__init__.py", "StartLine": 50}, "ok": null, "ts": null}
+{"name": "edit_file", "kind": "edit", "args": {"Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/outlines/types/__init__.py"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "git diff outlines/types/__init__.py"}, "ok": null, "ts": null}
+{"name": "read_file", "kind": "read", "args": {"EndLine": 68, "Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/tests/types/test_custom_types.py", "StartLine": 50}, "ok": null, "ts": null}
+{"name": "edit_file", "kind": "edit", "args": {"Path": "/private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-7nb7jbhv/repo/tests/types/test_custom_types.py"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "/usr/local/bin/python3 -m pytest tests/types/test_custom_types.py"}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "/usr/local/bin/python3 -c \"\nfrom outlines.types import octal_str\nfrom pydantic import BaseModel\n\nassert octal_str.matches('0o755') == True\nassert octal_str.matches('755') == False\n\nclass FilePermission(BaseModel):\n    mode: octal_str\n\nperm = FilePermission(mode='0o644')\nassert perm.mode == '0o644'\n\ntry:\n    FilePermission(mode='644')\n    assert False\nexcept Exception:\n    pass\n\nprint('All usage examples passed!')\n\""}, "ok": null, "ts": null}
+{"name": "run_command", "kind": "shell", "args": {"CommandLine": "git diff"}, "ok": null, "ts": null}
