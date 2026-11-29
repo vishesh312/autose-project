@@ -1,0 +1,39 @@
+Both tasks are explicitly scoped to `src/jinja2/ext.py` in the PR details. For f5, `InternationalizationExtension` (its `parse()` and new `_validate_trans_variables`/`_validate_trans_expression` methods) lives there. For f8, the new `ConditionalI18nExtension` class, its methods, and the `conditional_i18n` module alias all go in the same file. No glue files (like `__init__.py`) need changes since extensions are registered by users via import name, and the alias is defined within ext.py itself.
+
+```json
+{
+  "tasks": [
+    {
+      "id": "f5",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "InternationalizationExtension.parse",
+            "InternationalizationExtension._validate_trans_variables",
+            "InternationalizationExtension._validate_trans_expression"
+          ],
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "id": "f8",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "ConditionalI18nExtension",
+            "ConditionalI18nExtension.parse",
+            "ConditionalI18nExtension._parse_block",
+            "ConditionalI18nExtension._trim_whitespace",
+            "ConditionalI18nExtension._make_conditional_node",
+            "conditional_i18n"
+          ],
+          "confidence": "high"
+        }
+      ]
+    }
+  ]
+}
+```
