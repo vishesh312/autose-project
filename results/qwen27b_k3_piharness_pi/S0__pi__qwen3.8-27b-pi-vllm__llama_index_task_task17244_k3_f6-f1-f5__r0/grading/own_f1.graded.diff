@@ -1,0 +1,37 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..e68642a 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import base64
++import binascii
+ from enum import Enum
+ from io import BytesIO
+ from typing import (
+@@ -75,11 +76,22 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        # Check whether the provided image is already base64-encoded by
++        # attempting to decode it. If so, use the decoded bytes for MIME type
++        # guessing and avoid double-encoding.
++        is_base64 = False
++        try:
++            decoded = base64.b64decode(self.image, validate=True)
++            is_base64 = True
++        except (binascii.Error, ValueError):
++            decoded = self.image
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            guess = filetype.guess(decoded)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
++        if not is_base64:
++            self.image = base64.b64encode(self.image)
+ 
+         return self
+ 

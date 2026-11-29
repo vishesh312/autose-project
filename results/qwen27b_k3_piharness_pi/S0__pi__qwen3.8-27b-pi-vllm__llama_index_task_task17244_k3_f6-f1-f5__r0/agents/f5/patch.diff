@@ -1,0 +1,40 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..cfe2619 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -76,13 +76,33 @@ class ImageBlock(BaseModel):
+             return self
+ 
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
+-            self.image_mimetype = guess.mime if guess else None
++            self.image_mimetype = self._guess_image_mimetype()
+ 
+         self.image = base64.b64encode(self.image)
+ 
+         return self
+ 
++    def _guess_image_mimetype(self) -> str | None:
++        """Guess the image mimetype using the filetype library.
++
++        Only guesses from the raw image bytes if available; will not load
++        the path or the URL to avoid resource-intense operations.
++        """
++        if self.image:
++            guess = filetype.guess(self.image)
++            return guess.mime if guess else None
++        return None
++
++    def get_image_mimetype(self) -> str | None:
++        """Get the image mimetype, resolving it lazily if not set yet.
++
++        The mimetype is computed on demand (if not already set) and cached
++        for future accesses.
++        """
++        if not self.image_mimetype:
++            self.image_mimetype = self._guess_image_mimetype()
++        return self.image_mimetype
++
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+         """Resolve an image such that PIL can read it.
+ 
