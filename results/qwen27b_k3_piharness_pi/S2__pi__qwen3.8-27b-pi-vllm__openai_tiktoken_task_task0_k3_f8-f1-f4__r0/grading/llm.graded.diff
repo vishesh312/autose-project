@@ -1,0 +1,138 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..c10f9c8 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -60,15 +60,36 @@ class Encoding:
+     # Encoding
+     # ====================
+ 
+-    def encode_ordinary(self, text: str) -> list[int]:
++    def _check_chunk_size(self, chunk_size: int | None) -> None:
++        if chunk_size is not None:
++            if not isinstance(chunk_size, int) or chunk_size <= 0:
++                raise ValueError(f"chunk_size must be a positive integer, got {chunk_size!r}")
++
++    def _split_into_chunks(self, text: str, chunk_size: int) -> list[str]:
++        """Splits `text` into consecutive chunks of at most `chunk_size` characters."""
++        return [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++
++    def encode_ordinary(
++        self, text: str, *, chunk_size: int | None = None
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens, ignoring special tokens.
+ 
+         This is equivalent to `encode(text, disallowed_special=())` (but slightly faster).
+ 
++        If `chunk_size` is set, the text is split into consecutive chunks of at most
++        `chunk_size` characters and the function returns a list of token lists, one per
++        chunk.
++
+         ```
+         >>> enc.encode_ordinary("hello world")
+         [31373, 995]
+         """
++        if chunk_size is not None:
++            self._check_chunk_size(chunk_size)
++            return [
++                self.encode_ordinary(chunk)
++                for chunk in self._split_into_chunks(text, chunk_size)
++            ]
+         try:
+             return self._core_bpe.encode_ordinary(text)
+         except UnicodeEncodeError:
+@@ -82,7 +103,15 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        return_repeated_pattern: bool = False,
++        max_tokens: int | None = None,
++        chunk_size: int | None = None,
++    ) -> (
++        list[int]
++        | list[list[int]]
++        | tuple[list[int], dict[tuple[int, int], int]]
++        | tuple[list[list[int]], list[dict[tuple[int, int], int]]]
++    ):
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -97,6 +126,17 @@ class Encoding:
+         - Setting `allowed_special` to "all" will cause this function to treat all text
+           corresponding to special tokens to be encoded as special tokens.
+ 
++        If `max_tokens` is set, a ValueError is raised if the text would encode to more
++        than `max_tokens` tokens.
++
++        If `return_repeated_pattern` is set, a tuple of the tokens and a dictionary of the
++        top 3 most frequent adjacent token pairs is returned.
++
++        If `chunk_size` is set, the text is split into consecutive chunks of at most
++        `chunk_size` characters and the function returns a list of token lists, one per
++        chunk (or, with `return_repeated_pattern`, a tuple of a list of token lists and a
++        list of pattern dictionaries, one per chunk).
++
+         ```
+         >>> enc.encode("hello world")
+         [31373, 995]
+@@ -120,17 +160,49 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
+-        try:
+-            return self._core_bpe.encode(text, allowed_special)
+-        except UnicodeEncodeError:
+-            # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+-            # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+-            # fixup for any surrogate pairs that may have sneaked their way into the text.
+-            # Technically, this introduces a place where encode + decode doesn't roundtrip a Python
+-            # string, but given that this is input we want to support, maybe that's okay.
+-            # Also we use errors="replace" to handle weird things like lone surrogates.
+-            text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++        self._check_chunk_size(chunk_size)
++        chunks = (
++            self._split_into_chunks(text, chunk_size) if chunk_size is not None else [text]
++        )
++
++        chunk_token_lists: list[list[int]] = []
++        chunk_pattern_lists: list[dict[tuple[int, int], int]] = []
++        for chunk in chunks:
++            try:
++                tokens = self._core_bpe.encode(chunk, allowed_special)
++            except UnicodeEncodeError:
++                # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
++                # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
++                # fixup for any surrogate pairs that may have sneaked their way into the text.
++                # Technically, this introduces a place where encode + decode doesn't roundtrip a
++                # Python string, but given that this is input we want to support, maybe that's
++                # okay. Also we use errors="replace" to handle weird things like lone surrogates.
++                chunk = chunk.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
++                tokens = self._core_bpe.encode(chunk, allowed_special)
++
++            if max_tokens is not None and len(tokens) > max_tokens:
++                raise ValueError(
++                    f"Text would encode to {len(tokens)} tokens, which exceeds max_tokens={max_tokens}."
++                )
++
++            chunk_token_lists.append(tokens)
++            if return_repeated_pattern:
++                pair_counts: dict[tuple[int, int], int] = {}
++                for a, b in zip(tokens, tokens[1:]):
++                    pair = (a, b)
++                    pair_counts[pair] = pair_counts.get(pair, 0) + 1
++                most_common = sorted(pair_counts.items(), key=lambda kv: kv[1], reverse=True)[:3]
++                chunk_pattern_lists.append(dict(most_common))
++
++        if chunk_size is None:
++            tokens = chunk_token_lists[0]
++            if return_repeated_pattern:
++                return tokens, chunk_pattern_lists[0]
++            return tokens
++
++        if return_repeated_pattern:
++            return chunk_token_lists, chunk_pattern_lists
++        return chunk_token_lists
+ 
+     def encode_to_numpy(
+         self,

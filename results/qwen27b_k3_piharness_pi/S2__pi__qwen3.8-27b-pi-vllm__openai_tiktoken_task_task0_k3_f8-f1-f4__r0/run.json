@@ -1,0 +1,964 @@
+{
+  "run": {
+    "experiment": "qwen27b_k3_piharness_pi",
+    "bundle": "openai_tiktoken_task/task0/k3/f8-f1-f4",
+    "pool": "openai_tiktoken_task/task0",
+    "k": 3,
+    "features": [
+      8,
+      1,
+      4
+    ],
+    "strategy": "S2",
+    "strategy_id": "S2",
+    "harness": "pi",
+    "model": "qwen3.8-27b-pi-vllm",
+    "repeat": 0,
+    "host": "pkgpu2",
+    "arch": "x86_64",
+    "started": 1795962301.493152,
+    "sandbox": {
+      "mode": "host-none",
+      "network": "open",
+      "files": "open",
+      "level": "off",
+      "allow": [
+        "localhost:8002"
+      ],
+      "gold": "hidden (landlock): dataset, parbench checkout, other workspaces"
+    }
+  },
+  "valid": true,
+  "correctness": {
+    "primary": "llm",
+    "by_final": {
+      "naive": {
+        "task_pass_rate": 0.3333333333333333,
+        "bundle_success": false,
+        "passed": [
+          8
+        ],
+        "lost_in_merge": [
+          1
+        ]
+      },
+      "union": {
+        "task_pass_rate": 0.0,
+        "bundle_success": false,
+        "passed": [],
+        "lost_in_merge": [
+          8,
+          1
+        ]
+      },
+      "llm": {
+        "task_pass_rate": 1.0,
+        "bundle_success": true,
+        "passed": [
+          8,
+          1,
+          4
+        ],
+        "lost_in_merge": []
+      }
+    },
+    "own_pass": {
+      "8": true,
+      "1": true,
+      "4": false
+    }
+  },
+  "cost": {
+    "usage": {
+      "input": 834970,
+      "cached_input": 708736,
+      "cache_write": 0,
+      "output": 33493,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 58
+    },
+    "token_source": "proxy",
+    "usage_harness": {
+      "input": 834970,
+      "cached_input": 708736,
+      "cache_write": 0,
+      "output": 33493,
+      "reasoning": 0,
+      "cost_reported": 0.0,
+      "calls": 58
+    },
+    "usage_proxy": {
+      "input": 834970,
+      "cached_input": 708736,
+      "cache_write": 0,
+      "output": 33493,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 58
+    },
+    "usage_failed_attempts": {
+      "input": 0,
+      "cached_input": 0,
+      "cache_write": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 0
+    },
+    "cost_usd": 0.0935449,
+    "cost_reported_usd": null,
+    "cost_list_usd": 0.0935449,
+    "cost_per_solved_task": 0.031181633333333333,
+    "coordination_tokens": 603774,
+    "coordination_overhead": 0.6952213277940453,
+    "wasted_tokens": 0,
+    "repeated_reads": [
+      "tiktoken/core.py"
+    ]
+  },
+  "time": {
+    "wall_clock_s": 1796.8014769554138,
+    "agents_wall_s": 614.8631162643433,
+    "merge_s": 1181.9383606910706,
+    "strategy_span_s": 1797.2078020572662,
+    "agent_busy_s": 1899.5135123729706,
+    "effective_parallelism": 1.0571638195620792,
+    "container_setup_s": 0.659604549407959,
+    "grading_s": 6.379151821136475,
+    "nudges": 0,
+    "timeouts": 0
+  },
+  "merge": {
+    "pairwise": [
+      {
+        "a": "f8",
+        "b": "f1",
+        "conflict": true,
+        "files": [
+          "tiktoken/core.py"
+        ]
+      },
+      {
+        "a": "f8",
+        "b": "f4",
+        "conflict": false,
+        "files": []
+      },
+      {
+        "a": "f1",
+        "b": "f4",
+        "conflict": false,
+        "files": []
+      }
+    ],
+    "conflict_rate": 0.3333333333333333,
+    "overlap_lines": 2,
+    "modes": {
+      "naive": {
+        "lost_features": [
+          1
+        ],
+        "steps": [
+          {
+            "branch": "f8",
+            "feature_ids": [
+              8
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "tiktoken/core.py"
+            ],
+            "outcome": "skipped"
+          },
+          {
+            "branch": "f4",
+            "feature_ids": [
+              4
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          }
+        ],
+        "resolver_agents": []
+      },
+      "union": {
+        "lost_features": [],
+        "steps": [
+          {
+            "branch": "f8",
+            "feature_ids": [
+              8
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f4",
+            "feature_ids": [
+              4
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          }
+        ],
+        "resolver_agents": []
+      },
+      "llm": {
+        "lost_features": [],
+        "steps": [
+          {
+            "branch": "f8",
+            "feature_ids": [
+              8
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "tiktoken/core.py"
+            ],
+            "outcome": "resolved"
+          },
+          {
+            "branch": "f4",
+            "feature_ids": [
+              4
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "tiktoken/core.py"
+            ],
+            "outcome": "resolved"
+          }
+        ],
+        "resolver_agents": [
+          "resolver_f1",
+          "resolver_f4"
+        ]
+      }
+    }
+  },
+  "s3": null,
+  "agents": [
+    {
+      "agent_id": "f8",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        8
+      ],
+      "started": 1795962301.8592784,
+      "ended": 1795962351.4599104,
+      "busy_s": 49.56358742713928,
+      "usage": {
+        "input": 15492,
+        "cached_input": 7840,
+        "cache_write": 0,
+        "output": 826,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 3
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 15492,
+        "cached_input": 7840,
+        "cache_write": 0,
+        "output": 826,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 3
+      },
+      "meter": {
+        "requests": 3,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 3
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.001797,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 1
+      },
+      "files_read": [
+        "tiktoken/core.py"
+      ],
+      "files_edited": [
+        "tiktoken/core.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 17,
+      "patch_files": [
+        "tiktoken/core.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795962301.8599353,
+          "ended": 1795962351.4235227,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 15492,
+            "cached_input": 7840,
+            "cache_write": 0,
+            "output": 826,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 3
+          },
+          "num_turns": 3,
+          "session_id": "e69929e3d17043c1bbf608b89e1646d0",
+          "nudge_reason": null,
+          "final_text_tail": "Done. `encode` now accepts `return_repeated_pattern`; when True it returns `(tokens, top-3 pair counts)`, otherwise unchanged.\n",
+          "error": null,
+          "proxy_usage": {
+            "input": 15492,
+            "cached_input": 7840,
+            "cache_write": 0,
+            "output": 826,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 3
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "f1",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        1
+      ],
+      "started": 1795962301.8593347,
+      "ended": 1795962356.9493842,
+      "busy_s": 55.053704023361206,
+      "usage": {
+        "input": 15567,
+        "cached_input": 7840,
+        "cache_write": 0,
+        "output": 946,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 3
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 15567,
+        "cached_input": 7840,
+        "cache_write": 0,
+        "output": 946,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 3
+      },
+      "meter": {
+        "requests": 3,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 3
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0018405,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 1
+      },
+      "files_read": [
+        "tiktoken/core.py"
+      ],
+      "files_edited": [
+        "tiktoken/core.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 14,
+      "patch_files": [
+        "tiktoken/core.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795962301.8601696,
+          "ended": 1795962356.9138737,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 15567,
+            "cached_input": 7840,
+            "cache_write": 0,
+            "output": 946,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 3
+          },
+          "num_turns": 3,
+          "session_id": "f8eb19c9935540b9980ddb8f80a39cfe",
+          "nudge_reason": null,
+          "final_text_tail": "Done. Added `max_tokens: int | None = None` to `Encoding.encode`; when set and the encoded result exceeds it, a ValueError is raised.\n\n\nDone. `encode` now accepts `max_tokens` (default `None` = no limit) and raises a `ValueError` if the resulting token count exceeds it.",
+          "error": null,
+          "proxy_usage": {
+            "input": 15567,
+            "cached_input": 7840,
+            "cache_write": 0,
+            "output": 946,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 3
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "f4",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        4
+      ],
+      "started": 1795962301.8592427,
+      "ended": 1795962916.722359,
+      "busy_s": 614.8064293861389,
+      "usage": {
+        "input": 219155,
+        "cached_input": 186592,
+        "cache_write": 0,
+        "output": 12703,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 16
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 219155,
+        "cached_input": 186592,
+        "cache_write": 0,
+        "output": 12703,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 16
+      },
+      "meter": {
+        "requests": 16,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 16
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0257264,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 3,
+        "shell": 3,
+        "edit": 9
+      },
+      "files_read": [
+        "tiktoken/core.py"
+      ],
+      "files_edited": [
+        "tiktoken/core.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 13,
+      "patch_files": [
+        "tiktoken/core.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795962301.8601131,
+          "ended": 1795962916.6665425,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 219155,
+            "cached_input": 186592,
+            "cache_write": 0,
+            "output": 12703,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 16
+          },
+          "num_turns": 16,
+          "session_id": "f7e17127bf494af2b571dd7f11c134ee",
+          "nudge_reason": null,
+          "final_text_tail": "e added paragraph. So the failed call was atomic (nothing applied). Good.\n\nSo: edits containing ``` in oldText fail. Weird, but avoid them. Plan for the encode_ordinary docstring: insert a paragraph between \"slightly faster).\" and the code fence \u2014 that worked? No wait, that was edit[0] in the failed call, so it wasn't applied. Can I re-run it (no backticks in oldText)? But edit[1] which fails contains backticks in oldText. For the body change, oldText is:\n\n```\n        [31373, 995]\n        \"\"\"\n        try:\n```\nNo backticks here! The failing edit[1] oldText included the ``` line. Let's use this:\n\noldText:\n```\n        [31373, 995]\n        \"\"\"\n        try:\n            return self._core_bpe.encode_ordinary(text)\n```\nnewText:\n```\n        [31373, 995]\n        >>> enc.encode_ordinary(\"hello world\", chunk_size=5)\n        [[49865, 22137, 31373], [995]]\n        \"\"\"\n        self._check_chunk_size(chunk_size)\n        if chunk_size is not None:\n            return [\n                self.encode_ordinary(chunk)\n                for chunk in self._split_into_chunks(text, chunk_size)\n            ]\n        try:\n            return self._core_bpe.encode_ordinary(text)\n```\n\nWait, `        [31373, 995]` \u2014 is this unique? It also appears in encode's docstring (`>>> enc.encode(\"hello world\")` / `[31373, 995]`)! encode's docstring also has `[31373, 995]` but followed by a different line (``` ... no, encode's one is:\n\n```\n        >>> enc.encode(\"hello world\")\n        [31373, 995]\n        >>> enc.encode(\"",
+          "error": null,
+          "proxy_usage": {
+            "input": 219155,
+            "cached_input": 186592,
+            "cache_write": 0,
+            "output": 12703,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 16
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "resolver_f1",
+      "role": "resolver",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        1
+      ],
+      "started": 1795962918.5345297,
+      "ended": 1795963755.1638331,
+      "busy_s": 836.5285687446594,
+      "usage": {
+        "input": 383334,
+        "cached_input": 338688,
+        "cache_write": 0,
+        "output": 12013,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 20
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 383334,
+        "cached_input": 338688,
+        "cache_write": 0,
+        "output": 12013,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 20
+      },
+      "meter": {
+        "requests": 20,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 20
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.041937300000000004,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 2,
+        "shell": 17,
+        "edit": 1
+      },
+      "files_read": [
+        "tiktoken/core.py"
+      ],
+      "files_edited": [
+        "tiktoken/core.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 0,
+      "patch_files": [],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795962918.535293,
+          "ended": 1795963755.0638618,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 383334,
+            "cached_input": 338688,
+            "cache_write": 0,
+            "output": 12013,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 20
+          },
+          "num_turns": 20,
+          "session_id": "59a9fd3585f34cf6a46d326425dc1c6b",
+          "nudge_reason": null,
+          "final_text_tail": "e base, and are pre-existing issues. Done.\n\nThe conflict in `tiktoken/core.py` has been fully resolved:\n\n**What was done:**\n1. **Signature conflict**: Combined both sides \u2014 `encode()` now accepts `return_repeated_pattern: bool = False` (Task 1, HEAD) and `max_tokens: int | None = None` (Task 2, f1), plus `chunk_size: int | None = None` (Task 3, per the task requirements, all three features must work together. The f4 branch's helpers were adopted).\n2. **Body conflict**: Encodes each chunk (or the entire text if no `chunk_size` is specified), raises `ValueError` per chunk when `max_tokens` is exceeded (preserving f1's message), computes the top 3 most frequent adjacent token pairs when `return_repeated_pattern=True`, and returns the following:\n   - flat `list[int]` (default, backward compatible)\n   - `(tokens, patterns_dict)` with `return_repeated_pattern`\n   - `list[list[int]]` with `chunk_size`\n   - `(list_of_token_lists, list_of_pattern_dicts)` with both flags\n3. Added f4's `_check_chunk_size` / `_split_into_chunks` helpers (validates that `chunk_size` is a positive integer, splits text into consecutive character-count chunks).\n4. Docstring updated to describe `max_tokens` (kept from f1), `return_repeated_pattern`, and `chunk_size`.\n\nVerified: no conflict markers remain, all three features work (including combined use), and the only failing tests (`test_hyp_*_roundtrip`) fail identically on HEAD before the merge \u2014 they are pre-existing and unrelated to this change.\n</result>",
+          "error": null,
+          "proxy_usage": {
+            "input": 383334,
+            "cached_input": 338688,
+            "cache_write": 0,
+            "output": 12013,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 20
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "resolver_f4",
+      "role": "resolver",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        4
+      ],
+      "started": 1795963755.3200467,
+      "ended": 1795964098.910425,
+      "busy_s": 343.56122279167175,
+      "usage": {
+        "input": 201422,
+        "cached_input": 167776,
+        "cache_write": 0,
+        "output": 7005,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 16
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 201422,
+        "cached_input": 167776,
+        "cache_write": 0,
+        "output": 7005,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 16
+      },
+      "meter": {
+        "requests": 16,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 16
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.022243700000000005,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 2,
+        "edit": 3,
+        "shell": 10
+      },
+      "files_read": [
+        "tiktoken/core.py"
+      ],
+      "files_edited": [
+        "tiktoken/core.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 0,
+      "patch_files": [],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795963755.3206685,
+          "ended": 1795964098.8818913,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 201422,
+            "cached_input": 167776,
+            "cache_write": 0,
+            "output": 7005,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 16
+          },
+          "num_turns": 16,
+          "session_id": "ab5c67dc38bb4e11a26d4e7644784e21",
+          "nudge_reason": null,
+          "final_text_tail": "All three features work: plain encode, `return_repeated_pattern`, `max_tokens` ValueError, and `chunk_size` on both `encode` and `encode_ordinary`.\n\nMerge resolved. `tiktoken/core.py` has no conflict markers, and all three features (pattern tracking, max_tokens limit, chunking) work together as verified by runtime tests.",
+          "error": null,
+          "proxy_usage": {
+            "input": 201422,
+            "cached_input": 167776,
+            "cache_write": 0,
+            "output": 7005,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 16
+          }
+        }
+      ],
+      "error": null
+    }
+  ],
+  "grades": {
+    "own_f8": {
+      "8": {
+        "fid": 8,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 1,
+        "tests_failed": 0,
+        "duration_s": 0.5583953857421875,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/own_f8.f8.log"
+      }
+    },
+    "own_f1": {
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 1,
+        "tests_failed": 0,
+        "duration_s": 0.5449328422546387,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/own_f1.f1.log"
+      }
+    },
+    "own_f4": {
+      "4": {
+        "fid": 4,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 0.5690045356750488,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/own_f4.f4.log"
+      }
+    },
+    "naive": {
+      "8": {
+        "fid": 8,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 1,
+        "tests_failed": 0,
+        "duration_s": 0.5560750961303711,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/naive.f8.log"
+      },
+      "4": {
+        "fid": 4,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 0.5524663925170898,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/naive.f4.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 0.5696780681610107,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/naive.f1.log"
+      }
+    },
+    "union": {
+      "8": {
+        "fid": 8,
+        "passed": false,
+        "exit_code": 2,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 0.5055887699127197,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/union.f8.log"
+      },
+      "4": {
+        "fid": 4,
+        "passed": false,
+        "exit_code": 2,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 0.5045740604400635,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/union.f4.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": false,
+        "exit_code": 2,
+        "tests_passed": 0,
+        "tests_failed": 1,
+        "duration_s": 0.5133838653564453,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/union.f1.log"
+      }
+    },
+    "llm": {
+      "8": {
+        "fid": 8,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 1,
+        "tests_failed": 0,
+        "duration_s": 0.5601928234100342,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/llm.f8.log"
+      },
+      "4": {
+        "fid": 4,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 1,
+        "tests_failed": 0,
+        "duration_s": 0.5458471775054932,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/llm.f4.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 1,
+        "tests_failed": 0,
+        "duration_s": 0.561323881149292,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__openai_tiktoken_task_task0_k3_f8-f1-f4__r0/grading/llm.f1.log"
+      }
+    }
+  }
+}

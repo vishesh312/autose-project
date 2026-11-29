@@ -1,0 +1,62 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..23872be 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -60,7 +60,18 @@ class Encoding:
+     # Encoding
+     # ====================
+ 
+-    def encode_ordinary(self, text: str) -> list[int]:
++    def _check_chunk_size(self, chunk_size: int | None) -> None:
++        if chunk_size is not None:
++            if not isinstance(chunk_size, int) or chunk_size <= 0:
++                raise ValueError(f"chunk_size must be a positive integer, got {chunk_size!r}")
++
++    def _split_into_chunks(self, text: str, chunk_size: int) -> list[str]:
++        """Splits `text` into consecutive chunks of at most `chunk_size` characters."""
++        return [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++
++    def encode_ordinary(
++        self, text: str, *, chunk_size: int | None = None
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens, ignoring special tokens.
+ 
+         This is equivalent to `encode(text, disallowed_special=())` (but slightly faster).
+@@ -82,7 +93,8 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        return_repeated_pattern: bool = False,
++    ) -> list[int] | tuple[list[int], dict[tuple[int, int], int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -121,7 +133,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +142,17 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        if not return_repeated_pattern:
++            return tokens
++
++        pair_counts: dict[tuple[int, int], int] = {}
++        for a, b in zip(tokens, tokens[1:]):
++            pair = (a, b)
++            pair_counts[pair] = pair_counts.get(pair, 0) + 1
++        most_common = sorted(pair_counts.items(), key=lambda kv: kv[1], reverse=True)[:3]
++        return tokens, dict(most_common)
+ 
+     def encode_to_numpy(
+         self,

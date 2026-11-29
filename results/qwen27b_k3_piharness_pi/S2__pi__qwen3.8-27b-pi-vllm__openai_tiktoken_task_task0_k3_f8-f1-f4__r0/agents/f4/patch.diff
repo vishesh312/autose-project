@@ -1,0 +1,24 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..af75ae5 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -60,7 +60,18 @@ class Encoding:
+     # Encoding
+     # ====================
+ 
+-    def encode_ordinary(self, text: str) -> list[int]:
++    def _check_chunk_size(self, chunk_size: int | None) -> None:
++        if chunk_size is not None:
++            if not isinstance(chunk_size, int) or chunk_size <= 0:
++                raise ValueError(f"chunk_size must be a positive integer, got {chunk_size!r}")
++
++    def _split_into_chunks(self, text: str, chunk_size: int) -> list[str]:
++        """Splits `text` into consecutive chunks of at most `chunk_size` characters."""
++        return [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++
++    def encode_ordinary(
++        self, text: str, *, chunk_size: int | None = None
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens, ignoring special tokens.
+ 
+         This is equivalent to `encode(text, disallowed_special=())` (but slightly faster).
