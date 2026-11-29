@@ -1,0 +1,362 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..ae31ad7 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -6,6 +6,7 @@ import errno
+ import inspect
+ import os
+ import sys
++import threading
+ import typing as t
+ from collections import abc
+ from collections import Counter
+@@ -228,6 +229,14 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: the maximum number of seconds to allow for
++        cleanup operations (close callbacks and registered resources)
++        when :meth:`close` runs. If cleanup takes longer, it is left to
++        finish in the background and a warning is logged. ``None``
++        (the default) means no timeout.
++
++    .. versionchanged:: 8.2
++        Added the ``cleanup_timeout`` parameter.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +289,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +437,26 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is None and parent is not None:
++            cleanup_timeout = parent.cleanup_timeout
++
++        if cleanup_timeout is not None:
++            if (
++                isinstance(cleanup_timeout, bool)
++                or not isinstance(cleanup_timeout, (int, float))
++                or not cleanup_timeout > 0
++            ):
++                raise ValueError(
++                    f"cleanup_timeout must be a positive float value, "
++                    f"got {cleanup_timeout!r}"
++                )
++
++        #: The maximum number of seconds cleanup is allowed to run when
++        #: :meth:`close` is called. ``None`` means no timeout.
++        self.cleanup_timeout: float | None = (
++            float(cleanup_timeout) if cleanup_timeout is not None else None
++        )
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -477,9 +507,11 @@ class Context:
+         tb: TracebackType | None,
+     ) -> None:
+         self._depth -= 1
+-        if self._depth == 0:
+-            self.close()
+-        pop_context()
++        try:
++            if self._depth == 0:
++                self.close()
++        finally:
++            pop_context()
+ 
+     @contextmanager
+     def scope(self, cleanup: bool = True) -> cabc.Iterator[Context]:
+@@ -606,10 +638,47 @@ class Context:
+         """Invoke all close callbacks registered with
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
++
++        If :attr:`cleanup_timeout` is set, cleanup is given at most that
++        many seconds to complete. If it takes longer, the remaining
++        cleanup is left to a background thread to finish and a warning
++        is logged, so that closing a context can never hang.
+         """
+-        self._exit_stack.close()
++        if self.cleanup_timeout is None:
++            self._exit_stack.close()
++            # In case the context is reused, create a new exit stack.
++            self._exit_stack = ExitStack()
++            return
++
++        timeout = self.cleanup_timeout
++        stack = self._exit_stack
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
++        error: BaseException | None = None
++
++        def _run_cleanup() -> None:
++            nonlocal error
++            try:
++                stack.close()
++            except BaseException as e:
++                error = e
++
++        thread = threading.Thread(target=_run_cleanup, daemon=True)
++        thread.start()
++        thread.join(timeout)
++
++        if thread.is_alive():
++            import logging
++
++            logging.getLogger("click").warning(
++                "Context cleanup timed out after %s seconds. "
++                "The remaining cleanup will continue in the background.",
++                timeout,
++            )
++            return
++
++        if error is not None:
++            raise error
+ 
+     @property
+     def command_path(self) -> str:
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..2cdad3d 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -537,51 +537,61 @@ def _resolve_context(
+ ) -> Context:
+     """Produce the context hierarchy starting with the command and
+     traversing the complete arguments. This only follows the commands,
+-    it doesn't trigger input prompts or callbacks.
++    it doesn't trigger input prompts or callbacks. The contexts that
++    are created are closed when they are no longer needed, so their
++    resources (such as files opened with ``click.File``) are released,
++    and closing them respects the ``cleanup_timeout`` setting of the
++    contexts.
+ 
+     :param cli: Command being called.
+     :param prog_name: Name of the executable in the shell.
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
+-    ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+-    args = ctx._protected_args + ctx.args
++    with cli.make_context(prog_name, args.copy(), **ctx_args) as ctx:
++        args = ctx._protected_args + ctx.args
+ 
+-    while args:
+-        command = ctx.command
++        while args:
++            command = ctx.command
+ 
+-        if isinstance(command, Group):
+-            if not command.chain:
+-                name, cmd, args = command.resolve_command(ctx, args)
+-
+-                if cmd is None:
+-                    return ctx
+-
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
+-                args = ctx._protected_args + ctx.args
+-            else:
+-                sub_ctx = ctx
+-
+-                while args:
++            if isinstance(command, Group):
++                if not command.chain:
+                     name, cmd, args = command.resolve_command(ctx, args)
+ 
+                     if cmd is None:
+                         return ctx
+ 
+-                    sub_ctx = cmd.make_context(
+-                        name,
+-                        args,
+-                        parent=ctx,
+-                        allow_extra_args=True,
+-                        allow_interspersed_args=False,
+-                        resilient_parsing=True,
+-                    )
+-                    args = sub_ctx.args
+-
+-                ctx = sub_ctx
+-                args = [*sub_ctx._protected_args, *sub_ctx.args]
+-        else:
+-            break
++                    with cmd.make_context(
++                        name, args, parent=ctx, resilient_parsing=True
++                    ) as sub_ctx:
++                        args = sub_ctx._protected_args + sub_ctx.args
++
++                    ctx = sub_ctx
++                else:
++                    sub_ctx = ctx
++
++                    while args:
++                        name, cmd, args = command.resolve_command(ctx, args)
++
++                        if cmd is None:
++                            return ctx
++
++                        with cmd.make_context(
++                            name,
++                            args,
++                            parent=ctx,
++                            allow_extra_args=True,
++                            allow_interspersed_args=False,
++                            resilient_parsing=True,
++                        ) as sub_sub_ctx:
++                            args = sub_sub_ctx.args
++
++                        sub_ctx = sub_sub_ctx
++
++                    ctx = sub_ctx
++                    args = [*sub_ctx._protected_args, *sub_ctx.args]
++            else:
++                break
+ 
+     return ctx
+ 
+diff --git a/tests/test_cleanup_timeout.py b/tests/test_cleanup_timeout.py
+new file mode 100644
+index 0000000..6680d16
+--- /dev/null
++++ b/tests/test_cleanup_timeout.py
+@@ -0,0 +1,93 @@
++import logging
++import time
++
++import pytest
++
++from click import Command
++from click import Context
++
++
++def test_cleanup_timeout_default_none() -> None:
++    ctx = Context(Command("cli"))
++
++    assert ctx.cleanup_timeout is None
++
++
++def test_cleanup_timeout_stored_as_float() -> None:
++    ctx = Context(Command("cli"), cleanup_timeout=5.0)
++
++    assert ctx.cleanup_timeout == 5.0
++
++    ctx = Context(Command("cli"), cleanup_timeout=5)
++
++    assert ctx.cleanup_timeout == 5.0
++
++
++@pytest.mark.parametrize("cleanup_timeout", [0, 0.0, -1, -0.5, "5", float("nan")])
++def test_cleanup_timeout_invalid_values(cleanup_timeout: object) -> None:
++    with pytest.raises(ValueError, match="cleanup_timeout"):
++        Context(Command("cli"), cleanup_timeout=cleanup_timeout)
++
++
++def test_cleanup_timeout_hang_does_not_block() -> None:
++    ctx = Context(Command("cli"), cleanup_timeout=0.1)
++    ctx.call_on_close(lambda: time.sleep(0.5))
++
++    start = time.monotonic()
++    ctx.close()
++    elapsed = time.monotonic() - start
++
++    assert elapsed < 0.4
++
++
++def test_cleanup_timeout_logs_warning(caplog: pytest.LogCaptureFixture) -> None:
++    ctx = Context(Command("cli"), cleanup_timeout=0.1)
++    ctx.call_on_close(lambda: time.sleep(0.5))
++
++    with caplog.at_level(logging.WARNING, logger="click"):
++        ctx.close()
++
++    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
++    assert warnings
++    assert "timed out" in warnings[0].getMessage()
++
++
++def test_cleanup_timeout_fast_cleanup_runs_normally() -> None:
++    ctx = Context(Command("cli"), cleanup_timeout=1.0)
++    calls: list[str] = []
++    ctx.call_on_close(lambda: calls.append("closed"))
++
++    ctx.close()
++
++    assert calls == ["closed"]
++
++
++def test_cleanup_timeout_error_propagates() -> None:
++    ctx = Context(Command("cli"), cleanup_timeout=1.0)
++
++    def boom() -> None:
++        raise RuntimeError("boom")
++
++    ctx.call_on_close(boom)
++
++    with pytest.raises(RuntimeError, match="boom"):
++        ctx.close()
++
++
++def test_cleanup_timeout_inherited_from_parent() -> None:
++    parent = Context(Command("cli"), cleanup_timeout=2.0)
++    child = Context(Command("sub"), parent=parent)
++
++    assert child.cleanup_timeout == 2.0
++
++
++def test_cleanup_timeout_make_context_integration() -> None:
++    cli = Command("cli")
++    ctx = cli.make_context("cli", [], cleanup_timeout=0.1)
++    ctx.call_on_close(lambda: time.sleep(0.5))
++
++    start = time.monotonic()
++    ctx.close()
++    elapsed = time.monotonic() - start
++
++    assert elapsed < 0.4
+diff --git a/tests/test_shell_completion.py b/tests/test_shell_completion.py
+index 3e7a2bd..1efca63 100644
+--- a/tests/test_shell_completion.py
++++ b/tests/test_shell_completion.py
+@@ -414,3 +414,34 @@ def test_add_completion_class_decorator():
+     # Using `add_completion_class` as a decorator adds the new shell immediately
+     assert "mysh" in click.shell_completion._available_shells
+     assert click.shell_completion._available_shells["mysh"] is MyshComplete
++
++
++def test_context_is_closed_during_completion(tmp_path):
++    import gc
++    import warnings
++
++    file = tmp_path / "data.json"
++    file.write_text("{}")
++    cli = Command("cli", params=[Option(["-f"], type=File())])
++    comp = ShellComplete(cli, {}, "cli", "_CLICK_COMPLETE")
++    with warnings.catch_warnings(record=True) as caught:
++        warnings.simplefilter("always", ResourceWarning)
++        comp.get_completions(["-f", str(file)], "")
++        gc.collect()
++    assert not any(issubclass(w.category, ResourceWarning) for w in caught)
++
++
++def test_subcommand_context_is_closed_during_completion(tmp_path):
++    import gc
++    import warnings
++
++    file = tmp_path / "data.json"
++    file.write_text("{}")
++    sub = Command("sub", params=[Option(["-f"], type=File())])
++    cli = Group("cli", commands=[sub])
++    comp = ShellComplete(cli, {}, "cli", "_CLICK_COMPLETE")
++    with warnings.catch_warnings(record=True) as caught:
++        warnings.simplefilter("always", ResourceWarning)
++        comp.get_completions(["sub", "-f", str(file)], "")
++        gc.collect()
++    assert not any(issubclass(w.category, ResourceWarning) for w in caught)
