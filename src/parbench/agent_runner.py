@@ -106,6 +106,17 @@ def service_error(parsed: ParsedRun, r) -> str | None:
     return tail if _CONN.search(tail) else None
 
 
+def _sleep_wall(seconds: float) -> None:
+    """Sleep by the wall clock: time.sleep stops counting while a Mac sleeps, which made quota waits overrun the
+    reset time by however long the laptop slept."""
+    end = time.time() + seconds
+    for _ in range(int(seconds // 30) + 2):  # bounded: never loops forever if the clock is mocked in tests
+        left = end - time.time()
+        if left <= 0:
+            break
+        time.sleep(min(left, 30))
+
+
 def infra_wait_s(error: str | None, retry_no: int) -> int | None:
     """Seconds to wait if `error` is a retryable service problem (quota, capacity, rate limit), else None."""
     if not error or not _INFRA.search(error) or _CONTEXT.search(error):
@@ -233,7 +244,7 @@ def run_agent(
             )
             rec.usage_failed_attempts = rec.usage_failed_attempts + delta
             rec.infra_wait_s += wait
-            time.sleep(wait)
+            _sleep_wall(wait)
             deadline += wait
             current_prompt = (render("nudge", reason="a temporary service error interrupted you", repo=c.repo)
                               if session else prompt)
