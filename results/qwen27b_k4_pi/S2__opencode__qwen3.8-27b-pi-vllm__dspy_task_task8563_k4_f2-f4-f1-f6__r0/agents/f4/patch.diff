@@ -1,0 +1,55 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..7080ab49 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,10 +256,37 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize_args(value: Any) -> Any:
++    """Recursively canonicalize tool call arguments.
++
++    Sorts dict keys, converts tuples to lists, and strips leading/trailing
++    whitespace from string values. Numeric and boolean types are preserved.
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize_args(v) for k, v in sorted(value.items())}
++    if isinstance(value, tuple):
++        return [_canonicalize_args(item) for item in value]
++    if isinstance(value, list):
++        return [_canonicalize_args(item) for item in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        @model_validator(mode="after")
++        def _compute_fingerprint(self) -> "ToolCalls.ToolCall":
++            canonical = {"name": self.name, "args": _canonicalize_args(self.args)}
++            canonical_json = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
++            self.fingerprint = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
++            self.id = self.fingerprint[:8]
++            return self
+ 
+     tool_calls: list[ToolCall]
+ 

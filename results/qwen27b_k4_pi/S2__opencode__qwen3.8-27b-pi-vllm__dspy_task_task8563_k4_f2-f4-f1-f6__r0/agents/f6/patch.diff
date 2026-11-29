@@ -1,0 +1,70 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..a0f35b44 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
+ import inspect
++import json
++import re
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -309,6 +311,52 @@ class ToolCalls(Type):
+             }
+         ]
+ 
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        """Pre-process the input before normal validation.
++
++        If the input is a string containing a code-fenced block (e.g. ```json ... ```), extract the
++        inner content and attempt to parse it as JSON. This makes it easier to handle LM outputs that
++        wrap JSON in markdown fences. If no fenced block is found or JSON parsing fails, the original
++        value is returned unchanged so the existing validation behavior is preserved (non-breaking).
++        """
++        # Pass through values that are already valid for normal validation.
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str) and "```" in data:
++            extracted = _extract_fenced_block(data)
++            if extracted is not None:
++                try:
++                    return json.loads(extracted)
++                except (json.JSONDecodeError, TypeError):
++                    # Fall back to original string handling (non-breaking).
++                    pass
++
++        # Non-breaking: leave the value unchanged for the rest of the validation flow.
++        return data
++
++
++def _extract_fenced_block(text: str) -> str | None:
++    """Extract the content of the first code-fenced block in `text`.
++
++    Supports an optional language tag after the opening fence (e.g. ```json or ```JSON). Only the first
++    fenced block is considered. Returns `None` if no closing fence is found.
++    """
++    # Case 1: multi-line fence with an optional language tag on the opening line, e.g.:
++    # ```json
++    # {content}
++    # ```
++    match = re.search(r"```(?:[^\n]*)\n(.*?)```", text, re.DOTALL)
++    if match:
++        return match.group(1).strip()
++    # Case 2: single-line fence with no language tag, e.g.: ```{content}```
++    match = re.search(r"```(.*?)```", text, re.DOTALL)
++    if match:
++        return match.group(1).strip()
++    return None
++
+ 
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
