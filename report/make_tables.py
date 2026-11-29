@@ -1,6 +1,19 @@
 """Build every table and every number quoted in report/main.tex from results/ (read-only).
 
-    .venv/bin/python report/make_tables.py        # writes report/tab_*.tex and report/stats.tex
+Regenerate the report after more runs land (from the worktree on branch final-report):
+
+    cd ../autose-report                       # never run this in ../autose-s3 (experiments run there)
+    git fetch origin
+    git merge --no-edit origin/s3-iter origin/qwen27b-trials
+    .venv/bin/python report/make_tables.py    # writes report/tab_*.tex, fig_tokens.tex, stats.tex, coverage.txt
+    cat report/coverage.txt                   # finished/planned runs per experiment
+    (cd report && latexmk -pdf -interaction=nonstopmode main.tex && pdfinfo main.pdf | grep Pages)   # must be <= 8
+    git add report && git commit -m "Report: regenerate tables with new runs" && git push
+
+Optional checks: `parbench audit-leak results/<exp>` and `parbench audit-web results/<exp>` on every agy
+experiment (add any flagged run to EXCLUDE below); `scripts/flag_sleep.py results/<exp>` on the Mac refreshes
+results/_sleep_intervals.json, which this script reads to drop slept-through runs from time statistics.
+Runs in results/_invalid_pool_not_ready/ are never read.
 
 Nothing in the report is typed by hand: prose numbers are LaTeX macros defined in stats.tex.
 Conventions
@@ -67,6 +80,17 @@ def sign_p(b: int, c: int) -> float:
     return min(1.0, 2 * p)
 
 
+SLEEP = json.loads((RES / "_sleep_intervals.json").read_text()) if (RES / "_sleep_intervals.json").exists() else []
+
+
+def slept_s(d: dict) -> float:
+    """Seconds an agent of this run was running while the Mac slept (scripts/flag_sleep.py). Only Mac runs."""
+    if str(d["run"].get("host", "")).startswith("pkgpu"):  # GPU-server runs: the Mac's sleep does not apply
+        return 0.0
+    spans = [(a["started"], a["ended"]) for a in d["agents"] if a.get("started") and a.get("ended")]
+    return sum(max(0.0, min(e, b) - max(s, a)) for a, b in spans for s, e in SLEEP)
+
+
 def load(exp: str) -> list[dict]:
     """Flattened valid runs of one experiment directory."""
     out = []
@@ -86,11 +110,18 @@ def load(exp: str) -> list[dict]:
             by_final=c["by_final"], own=c.get("own_pass") or {},
             tok=u["input"] + u["output"], tin=u["input"], tout=u["output"], cached=u.get("cached_input", 0),
             src=d["cost"].get("token_source"), wall=d["time"]["wall_clock_s"], nudges=d["time"]["nudges"],
+            slept=slept_s(d) > 60,
             timeouts=sum(1 for a in d["agents"] if a.get("timed_out")),
             subagent_calls=sum(a.get("subagent_calls", 0) for a in d["agents"]),
             conflict=m.get("conflict_rate"), pairwise=m.get("pairwise") or [],
             coord=d["cost"].get("coordination_tokens", 0), s3=d.get("s3")))
     return out
+
+
+def wall_median(v: list[dict]) -> float:
+    """Median wall-clock, leaving out runs whose agents ran while the Mac slept (times inflated)."""
+    w = [x["wall"] for x in v if not x["slept"]]
+    return st.median(w) if w else float("nan")
 
 
 def agg(v: list[dict]) -> dict:
@@ -99,7 +130,7 @@ def agg(v: list[dict]) -> dict:
     ok = sum(len(x["passed"]) for x in v)
     return dict(n=len(v), tasks=tasks, ok=ok, bun=sum(x["bundle"] for x in v),
                 tok=sum(x["tok"] for x in v), tokmed=st.median(x["tok"] for x in v) if v else 0,
-                wall=st.median(x["wall"] for x in v) if v else 0, nudges=sum(x["nudges"] for x in v),
+                wall=wall_median(v), nudges=sum(x["nudges"] for x in v),
                 timeouts=sum(x["timeouts"] for x in v), sub=sum(x["subagent_calls"] for x in v),
                 subruns=sum(1 for x in v if x["subagent_calls"]), coord=sum(x["coord"] for x in v))
 
@@ -113,7 +144,7 @@ def M(x):  # tokens -> millions, 1 decimal
 
 
 def mins(s):
-    return f"{s / 60:.0f}"
+    return "--" if s != s else f"{s / 60:.0f}"
 
 
 # ------------------------------------------------------------------ the Qwen3.8-27B experiments
@@ -191,7 +222,7 @@ t = [r"\begin{tabular}{@{}lrrrrrrrrr@{}}", r"\toprule",
 merge_tot = collections.Counter()
 PARS: list[float] = []
 for s, lab in (("ocpi2", "OC+pi, 2"), ("ocfp2", "OC+FP8, 2"), ("pipi2", "pi+pi, 2"), ("ocpi3", "OC+pi, 3"),
-               ("pipi3", "pi+pi, 3"), ("ocpi4", "OC+pi, 4")):
+               ("pipi3", "pi+pi, 3"), ("ocpi4", "OC+pi, 4"), ("pipi6", "pi+pi, 6$^*$")):
     v = [x for x in runs_of(s, "S2") if x["graded"]]
     tasks = sum(x["k"] for x in v)
     own = sum(sum(1 for f in x["feats"] if x["own"].get(str(f))) for x in v)
@@ -365,7 +396,7 @@ macro("ktwoTasks", sum(len(fs) for fs in pairs.values()))
 # ---- nudges / timeouts / totals across all Qwen3.8-27B runs
 qexps = ["qwen27b_core_pi", "qwen27b_core_fp8", "qwen27b_piharness_pi", "qwen27b_k3_pi", "qwen27b_k4_pi",
          "qwen27b_k3_piharness_pi", "qwen27b_s4enc_pi", "qwen27b_s4enc_fp8", "qwen27b_s3plan_pi",
-         "qwen27b_s3plan_fp8", "qwen27b_s3v2_pi", "qwen27b_k6_piharness_pi"]
+         "qwen27b_s3plan_fp8", "qwen27b_s3v2_pi", "qwen27b_k6_piharness_pi", "qwen27b_s3v3_pi"]
 allq = [x for e in qexps for x in exp_runs(e)]
 macro("qRuns", len(allq))
 macro("qAgents", sum(len(x["raw"]["agents"]) for x in allq))
@@ -513,24 +544,49 @@ EXPS = [("qwen27b_core_pi", "OpenCode", "pi-LoRA"), ("qwen27b_core_fp8", "OpenCo
         ("qwen27b_s3v2_pi", "OpenCode", "pi-LoRA"), ("qwen27b_k3_pi", "OpenCode", "pi-LoRA"),
         ("qwen27b_k4_pi", "OpenCode", "pi-LoRA"), ("qwen27b_piharness_pi", "pi", "pi-LoRA"),
         ("qwen27b_k3_piharness_pi", "pi", "pi-LoRA"), ("qwen27b_k6_piharness_pi", "pi", "pi-LoRA"),
-        ("qwen27b_pi_click", "OpenCode", "pi-LoRA"),
-        ("qwen27b_fp8_click", "OpenCode", "FP8 base"), ("core_agy", "agy", "Gemini / GPT-OSS"),
+        ("qwen27b_s3v3_pi", "OpenCode", "pi-LoRA"),
+        ("qwen27b_pi_click", "OpenCode", "pi-LoRA"), ("qwen27b_fp8_click", "OpenCode", "FP8 base"),
+        ("gemini_core", "agy", "Gemini Flash"), ("gemini_k3", "agy", "Gemini Flash"),
+        ("gemini_k4", "agy", "Gemini Flash"), ("gptoss_core", "agy", "GPT-OSS"), ("s3v3_agy", "agy", "Gemini Flash"),
+        ("core_agy", "agy", "Gem./GPT-OSS"),
         ("core_opencode_vllm", "OpenCode", "Qwen2.5-7B"), ("core_opencode_vllm_sm", "OpenCode", "Qwen2.5-7B")]
-t = [r"\begin{tabular}{@{}lllrlr@{}}", r"\toprule", r"\texttt{results/} & Harness & Model & $k$ & Strategies & Runs \\",
+
+
+def short(lab: str) -> str:
+    return (lab.replace("@harness_native_encourage", "@enc").replace("@planonly", "@plan")
+            .replace("@oracle", "@orc").replace("+small_model", "+sm"))
+
+
+def planned(exp: str):
+    """Runs the config asks for (strategies x pools x repeats), or None for experiments without a fixed grid."""
+    f = RES / exp / "experiment.json"
+    if not f.exists() or exp.startswith("core_"):
+        return None
+    e = json.loads(f.read_text())
+    return len(e["strategies"]) * len(e["pools"]) * e.get("repeats", 1) * len(e.get("k", [2])) * len(e["models"]) * len(e["harnesses"])
+
+
+t = [r"\begin{tabular}{@{}lllrp{2.3cm}r@{}}", r"\toprule", r"\texttt{results/} & Harness & Model & $k$ & Strategies & Runs \\",
      r"\midrule"]
+cov = []
 for exp, h, mdl in EXPS:
     runs = exp_runs(exp)
     ks = sorted({x["k"] for x in runs})
     strats = []
     for x in runs:
-        lab = x["strategy"].replace("@harness_native_encourage", "@enc").replace("@planonly", "@plan").replace("@oracle", "@orc").replace("+small_model", "+sm")
-        if lab not in strats:
-            strats.append(lab)
+        if short(x["strategy"]) not in strats:
+            strats.append(short(x["strategy"]))
     strats.sort()
+    pl = planned(exp)
+    n = f"{len(runs)}/{pl}" if pl and len(runs) < pl else str(len(runs))
+    if pl:
+        cov.append((exp, len(runs), pl))
     name = exp.replace("_", "\\_")
-    t.append(f"\\texttt{{{name}}} & {h} & {mdl} & {','.join(map(str, ks))} & {' '.join(strats)} & {len(runs)} \\\\")
+    t.append(f"\\texttt{{{name}}} & {h} & {mdl} & {','.join(map(str, ks))} & {' '.join(strats)} & {n} \\\\")
 t += [r"\bottomrule", r"\end{tabular}"]
 (OUT / "tab_exps.tex").write_text("\n".join(t) + "\n")
+(OUT / "coverage.txt").write_text("".join(f"{e}\t{n}/{p}\n" for e, n, p in cov))
+macro("invalidPoolRuns", len(glob.glob(str(RES / "_invalid_pool_not_ready/*/run.json"))))
 
 # ---- ranges quoted in the k=2 prose
 k2 = [A[(s, t)] for s in ("ocpi2", "ocfp2", "pipi2") for t in SETUPS[s][1] if A[(s, t)]["n"]]
@@ -538,4 +594,85 @@ mac.append(f"\\newcommand{{\\ktwoMin}}{{{min(a['ok'] for a in k2)}}}")
 mac.append(f"\\newcommand{{\\ktwoMax}}{{{max(a['ok'] for a in k2)}}}")
 ratios = [max(A[(s, t)]["tok"] for t in SETUPS[s][1]) / min(A[(s, t)]["tok"] for t in SETUPS[s][1]) for s in ("ocpi2", "ocfp2", "pipi2")]
 mac.append(f"\\newcommand{{\\stratTokRatio}}{{{max(ratios):.1f}}}")
+(OUT / "stats.tex").write_text("\n".join(mac) + "\n")
+
+# ------------------------------------------------------------------ cross-model comparison on shared bundles (k=2)
+# Gemini/GPT-OSS ran later on the Mac (agy, host pools, same 7 pools/seed/bundles). agy tokens are the harness's
+# per-step usage sums (cached input included); Qwen tokens are proxy-measured at the server.
+CROSS = [("Qwen pi-LoRA", "OpenCode", lambda s: runs_of("ocpi2", s)),
+         ("Qwen FP8", "OpenCode", lambda s: runs_of("ocfp2", s)),
+         ("Qwen pi-LoRA", "pi", lambda s: runs_of("pipi2", s)),
+         ("Gemini Flash", "agy", lambda s: [x for x in exp_runs("gemini_core") if x["strategy"] == s]),
+         ("GPT-OSS 120B", "agy", lambda s: [x for x in exp_runs("gptoss_core") if x["strategy"] == s])]
+REF = {s: {x["pool"]: x for x in runs_of("ocpi2", s)} for s in ("S0", "S1", "S2", "S4")}
+t = [r"\begin{tabular}{@{}lllrrrrr@{}}", r"\toprule",
+     r"Model & Harness & Str. & $n$ & Tasks & Tok (M) & Wall & vs.\ ref. \\", r"\midrule"]
+for i, (mdl, h, get) in enumerate(CROSS):
+    for j, s in enumerate(("S0", "S1", "S2", "S4")):
+        v = [x for x in get(s) if x["graded"]]
+        if not v:
+            continue
+        a = agg(v)
+        if i == 0:
+            vs = "ref."
+        else:  # paired with Qwen pi-LoRA + OpenCode on the same bundles: tasks passed (this / ref), token ratio
+            sh = [(x, REF[s][x["pool"]]) for x in v if x["pool"] in REF[s]]
+            mine = sum(len(x["passed"]) for x, _ in sh); ref = sum(len(y["passed"]) for _, y in sh)
+            tr = sum(x["tok"] for x, _ in sh) / sum(y["tok"] for _, y in sh)
+            vs = f"{mine}:{ref}, {tr:.1f}$\\times$"
+        t.append(f"{mdl if j == 0 or not t[-1].startswith(mdl) else ''} & {h} & {s} & {a['n']} & {frac(a['ok'], a['tasks'])} & "
+                 f"{M(a['tok'])} & {mins(a['wall'])} & {vs} \\\\")
+    if i < len(CROSS) - 1:
+        t.append(r"\addlinespace[2pt]")
+t += [r"\bottomrule", r"\end{tabular}"]
+# blank repeated model names
+seen = None
+for n_, line in enumerate(t):
+    first = line.split(" & ")[0]
+    if " & " in line and first and first == seen:
+        t[n_] = " & ".join([""] + line.split(" & ")[1:])
+    elif " & " in line and first:
+        seen = first
+(OUT / "tab_cross.tex").write_text("\n".join(t) + "\n")
+gem = exp_runs("gemini_core") + exp_runs("gemini_k3") + exp_runs("gemini_k4")
+macro("gemNewRuns", len(gem)); macro("gptNewRuns", len(exp_runs("gptoss_core")))
+for e in ("gemini_core", "gemini_k3", "gemini_k4", "gptoss_core", "s3v3_agy"):
+    pl = planned(e)
+    macro({"gemini_core": "covGemCore", "gemini_k3": "covGemKThree", "gemini_k4": "covGemKFour",
+           "gptoss_core": "covGpt", "s3v3_agy": "covVThree"}[e], f"{len(exp_runs(e))}/{pl}")
+slept = [x for e in ("gemini_core", "gemini_k3", "gemini_k4", "gptoss_core", "s3v3_agy") for x in exp_runs(e) if x["slept"]]
+macro("sleptRuns", len(slept))
+# paired: GPT-OSS vs Qwen pi-LoRA (OpenCode) over all shared k=2 cells
+mine = ref = 0
+for s in ("S0", "S1", "S2", "S4"):
+    for x in exp_runs("gptoss_core"):
+        if x["strategy"] == s and x["graded"] and x["pool"] in REF[s]:
+            for f in x["feats"]:
+                mine += (f in x["passed"]) and (f not in REF[s][x["pool"]]["passed"])
+                ref += (f not in x["passed"]) and (f in REF[s][x["pool"]]["passed"])
+macro("gptWin", mine); macro("gptLoss", ref); macro("gptP", f"{sign_p(mine, ref):.3f}")
+
+# ------------------------------------------------------------------ S3 v3 (barebones variants), tiny n
+t = [r"\begin{tabular}{@{}llllrrrr@{}}", r"\toprule",
+     r"Model & Variant & Pool & Tasks & Own & Sub. & Tok (M) & Wall \\", r"\midrule"]
+for exp, mdl in (("s3v3_agy", "Gemini"), ("qwen27b_s3v3_pi", "Qwen pi")):
+    for x in sorted(exp_runs(exp), key=lambda x: (x["strategy"], x["pool"])):
+        own = sum(1 for f in x["feats"] if x["own"].get(str(f)))
+        modes = x["by_final"]
+        tasks = frac(len(x["passed"]), x["k"])
+        if "naive" in modes and "agent" in modes:
+            tasks += f" (naive {len(modes['naive']['passed'])})"
+        w = "--" if x["slept"] else mins(x["wall"])
+        t.append(f"{mdl} & {x['strategy'].replace('S3@', '@')} & {POOLS[x['pool']]} & {tasks} & {own} & "
+                 f"{x['subagent_calls']} & {M(x['tok'])} & {w} \\\\")
+    if exp == "s3v3_agy":
+        t.append(r"\midrule")
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_s3v3.tex").write_text("\n".join(t) + "\n")
+v3 = exp_runs("s3v3_agy")
+for var in ("lead", "assisted", "force", "split", "workflow"):
+    r_ = [x for x in v3 if x["strategy"] == f"S3@{var}"]
+    macro(f"vThree{var.capitalize()}Sub", ",".join(str(x["subagent_calls"]) for x in r_) or "--")
+    macro(f"vThree{var.capitalize()}N", len(r_))
+macro("vThreeN", len(v3))
 (OUT / "stats.tex").write_text("\n".join(mac) + "\n")
