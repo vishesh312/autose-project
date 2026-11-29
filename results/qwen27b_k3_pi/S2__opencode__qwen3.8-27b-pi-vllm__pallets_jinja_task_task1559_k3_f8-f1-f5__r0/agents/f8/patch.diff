@@ -1,0 +1,506 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..ab6a7ae 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -571,6 +571,279 @@ class InternationalizationExtension(Extension):
+         return nodes.Output([node])
+ 
+ 
++class ConditionalI18nExtension(Extension):
++    """Adds a ``ctrans`` tag that conditionally renders a translation.
++
++    The translation (rendered through the environment ``gettext`` /
++    ``ngettext`` callables) is only produced when the given condition
++    expression evaluates to true.  When the condition is false the mandatory
++    ``fallback`` block is rendered instead, using the same variable
++    substitution that the translation would have used.
++
++    .. code-block:: html+jinja
++
++        {% ctrans use_i18n, count %}
++            {{ count }} item
++        {% pluralize count %}
++            {{ count }} items
++        {% fallback %}
++            {{ count }} item (not translated)
++        {% endctrans %}
++    """
++
++    tags = {"ctrans"}
++
++    def parse(
++        self, parser: "Parser"
++    ) -> t.Union[nodes.If, t.List[t.Union[nodes.If, nodes.Assign]]]:
++        """Parse a conditional translation tag."""
++        lineno = next(parser.stream).lineno
++        variables: t.Dict[str, nodes.Expr] = {}
++        trimmed: t.Optional[bool] = None
++        plural_expr: t.Optional[nodes.Expr] = None
++        plural_expr_assignment: t.Optional[nodes.Assign] = None
++        num_called_num = False
++
++        # the first expression in the header is the condition
++        condition = parser.parse_expression()
++
++        # then come optional variable declarations and the trimming modifier,
++        # separated by optional commas
++        while parser.stream.current.type != "block_end":
++            parser.stream.skip_if("comma")
++            if parser.stream.current.type == "block_end":
++                break
++
++            token = parser.stream.expect("name")
++            if token.value in variables:
++                parser.fail(
++                    f"translatable variable {token.value!r} defined twice.",
++                    token.lineno,
++                    exc=TemplateAssertionError,
++                )
++
++            if parser.stream.current.type == "assign":
++                next(parser.stream)
++                var: nodes.Expr = parser.parse_expression()
++            elif trimmed is None and token.value in ("trimmed", "notrimmed"):
++                trimmed = token.value == "trimmed"
++                continue
++            else:
++                var = nodes.Name(token.value, "load")
++
++            variables[token.value] = var
++
++            # the first variable in the header becomes the default plural
++            # expression, mirroring the standard ``trans`` behavior
++            if plural_expr is None:
++                if isinstance(var, nodes.Call):
++                    plural_expr = nodes.Name("_ctrans", "load")
++                    variables[token.value] = plural_expr
++                    plural_expr_assignment = nodes.Assign(
++                        nodes.Name("_ctrans", "store"), var
++                    )
++                else:
++                    plural_expr = var
++                num_called_num = token.value == "num"
++
++        parser.stream.expect("block_end")
++
++        referenced: t.Set[str] = set()
++        plural: t.Optional[str] = None
++
++        # parse the singular content block
++        singular_names, singular = self._parse_block(
++            parser, ("pluralize", "fallback", "endctrans")
++        )
++        if singular_names:
++            referenced.update(singular_names)
++            if plural_expr is None:
++                plural_expr = nodes.Name(singular_names[0], "load")
++                num_called_num = singular_names[0] == "num"
++
++        # optionally parse the pluralize block
++        have_plural = False
++        if parser.stream.current.test("name:pluralize"):
++            have_plural = True
++            next(parser.stream)
++            if parser.stream.current.type != "block_end":
++                token = parser.stream.expect("name")
++                if token.value not in variables:
++                    parser.fail(
++                        f"unknown variable {token.value!r} for pluralization",
++                        token.lineno,
++                        exc=TemplateAssertionError,
++                    )
++                plural_expr = variables[token.value]
++                num_called_num = token.value == "num"
++            parser.stream.expect("block_end")
++            plural_names, plural = self._parse_block(
++                parser, ("fallback", "endctrans")
++            )
++            referenced.update(plural_names)
++
++        # the fallback block is mandatory
++        if not parser.stream.current.test("name:fallback"):
++            parser.fail(
++                "expected 'fallback' block", lineno, exc=TemplateSyntaxError
++            )
++        next(parser.stream)
++        parser.stream.expect("block_end")
++        fallback_names, fallback = self._parse_block(parser, ("endctrans",))
++        next(parser.stream)
++        referenced.update(fallback_names)
++
++        # register free names as simple name expressions
++        for name in referenced:
++            if name not in variables:
++                variables[name] = nodes.Name(name, "load")
++
++        if not have_plural:
++            plural_expr = None
++        elif plural_expr is None:
++            parser.fail("pluralize without variables", lineno)
++
++        if trimmed is None:
++            trimmed = self.environment.policies.get("ext.i18n.trimmed", False)
++        if trimmed:
++            singular = self._trim_whitespace(singular)
++            if plural is not None:
++                plural = self._trim_whitespace(plural)
++            fallback = self._trim_whitespace(fallback)
++
++        node = self._make_conditional_node(
++            condition,
++            singular,
++            plural,
++            variables,
++            plural_expr,
++            fallback,
++            bool(referenced),
++            num_called_num and have_plural,
++        )
++        node.set_lineno(lineno)
++        if plural_expr_assignment is not None:
++            return [plural_expr_assignment, node]
++        return node
++
++    def _trim_whitespace(
++        self, string: str, _ws_re: t.Pattern[str] = _ws_re
++    ) -> str:
++        return _ws_re.sub(" ", string.strip())
++
++    def _parse_block(
++        self, parser: "Parser", end_names: t.Tuple[str, ...]
++    ) -> t.Tuple[t.List[str], str]:
++        """Parse until the next block tag whose name is in ``end_names``."""
++        end_tokens = tuple(f"name:{name}" for name in end_names)
++        referenced: t.List[str] = []
++        buf: t.List[str] = []
++
++        while True:
++            if parser.stream.current.type == "data":
++                buf.append(parser.stream.current.value.replace("%", "%%"))
++                next(parser.stream)
++            elif parser.stream.current.type == "variable_begin":
++                next(parser.stream)
++                name = parser.stream.expect("name").value
++                referenced.append(name)
++                buf.append(f"%({name})s")
++                parser.stream.expect("variable_end")
++            elif parser.stream.current.type == "block_begin":
++                next(parser.stream)
++                if parser.stream.current.test_any(*end_tokens):
++                    break
++                parser.fail(
++                    "control structures in translatable sections are not allowed"
++                )
++            elif parser.stream.eos:
++                parser.fail("unclosed conditional translation block")
++            else:
++                raise RuntimeError("internal parser error")
++
++        return referenced, concat(buf)
++
++    def _make_conditional_node(
++        self,
++        condition: nodes.Expr,
++        singular: str,
++        plural: t.Optional[str],
++        variables: t.Dict[str, nodes.Expr],
++        plural_expr: t.Optional[nodes.Expr],
++        fallback: str,
++        vars_referenced: bool,
++        num_called_num: bool,
++    ) -> nodes.If:
++        """Generate the ``If`` node from the parsed data."""
++        newstyle = getattr(self.environment, "newstyle_gettext", False)
++
++        # translation path (condition is true)
++        sing = singular
++        plur = plural
++        if not vars_referenced and not newstyle:
++            sing = sing.replace("%%", "%")
++            if plur is not None:
++                plur = plur.replace("%%", "%")
++
++        if plural_expr is None:
++            gettext = nodes.Name("gettext", "load")
++            trans_expr = nodes.Call(gettext, [nodes.Const(sing)], [], None, None)
++        else:
++            ngettext = nodes.Name("ngettext", "load")
++            trans_expr = nodes.Call(
++                ngettext,
++                [nodes.Const(sing), nodes.Const(plur), plural_expr],
++                [],
++                None,
++                None,
++            )
++
++        if newstyle:
++            for key, value in variables.items():
++                # the ngettext function adds num itself, so skip passing it
++                # a second time as a keyword argument
++                if num_called_num and key == "num":
++                    continue
++                trans_expr.kwargs.append(nodes.Keyword(key, value))
++        else:
++            trans_expr = nodes.MarkSafeIfAutoescape(trans_expr)
++            if variables:
++                trans_expr = nodes.Mod(
++                    trans_expr,
++                    nodes.Dict(
++                        [
++                            nodes.Pair(nodes.Const(key), value)
++                            for key, value in variables.items()
++                        ]
++                    ),
++                )
++        translation_output = nodes.Output([trans_expr])
++
++        # fallback path (condition is false)
++        if variables:
++            fallback_expr = nodes.Mod(
++                nodes.MarkSafeIfAutoescape(nodes.Const(fallback)),
++                nodes.Dict(
++                    [
++                        nodes.Pair(nodes.Const(key), value)
++                        for key, value in variables.items()
++                    ]
++                ),
++            )
++        else:
++            fallback_expr = nodes.MarkSafeIfAutoescape(
++                nodes.Const(fallback.replace("%%", "%"))
++            )
++        fallback_output = nodes.Output([fallback_expr])
++
++        return nodes.If(
++            condition,
++            [translation_output],
++            [],
++            [fallback_output],
++        )
++
++
+ class ExprStmtExtension(Extension):
+     """Adds a `do` tag to Jinja that works like the print statement just
+     that it doesn't print the return value.
+@@ -849,6 +1122,7 @@ def babel_extract(
+ 
+ #: nicer import names
+ i18n = InternationalizationExtension
++conditional_i18n = ConditionalI18nExtension
+ do = ExprStmtExtension
+ loopcontrols = LoopControlExtension
+ debug = DebugExtension
+diff --git a/tests/test_ext.py b/tests/test_ext.py
+index b54e905..100368d 100644
+--- a/tests/test_ext.py
++++ b/tests/test_ext.py
+@@ -8,6 +8,7 @@ from jinja2 import Environment
+ from jinja2 import nodes
+ from jinja2 import pass_context
+ from jinja2.exceptions import TemplateAssertionError
++from jinja2.exceptions import TemplateSyntaxError
+ from jinja2.ext import Extension
+ from jinja2.lexer import count_newlines
+ from jinja2.lexer import Token
+@@ -599,6 +600,201 @@ class TestNewstyleInternationalization:
+         assert tmpl.render(LANGUAGE="de", apples=5) == "5 Apples"
+ 
+ 
++class TestConditionalI18n:
++    """Tests for the ``ctrans`` conditional translation extension."""
++
++    @staticmethod
++    def _env(newstyle=False, trimmed=False):
++        env = Environment(
++            extensions=[
++                "jinja2.ext.conditional_i18n",
++                "jinja2.ext.i18n",
++            ]
++        )
++        if trimmed:
++            env.policies["ext.i18n.trimmed"] = True
++        if newstyle:
++            env.install_gettext_callables(
++                gettext, ngettext, newstyle=True, pgettext=pgettext
++            )
++        else:
++            env.globals.update(
++                {
++                    "gettext": gettext,
++                    "ngettext": ngettext,
++                }
++            )
++        return env
++
++    def test_condition_true(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans flag %}translated{% fallback %}fallback{% endctrans %}"
++        )
++        assert tmpl.render(flag=True) == "translated"
++        assert tmpl.render(flag=False) == "fallback"
++
++    def test_condition_false(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans flag %}translated{% fallback %}fallback{% endctrans %}"
++        )
++        assert tmpl.render(flag=False) == "fallback"
++
++    def test_complex_condition(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans x > 5 %}big{% fallback %}small{% endctrans %}"
++        )
++        assert tmpl.render(x=10) == "big"
++        assert tmpl.render(x=3) == "small"
++
++    def test_fallback_uses_variables(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans flag %}Hello {{ name }}{% fallback %}Hi {{ name }}{% endctrans %}"
++        )
++        assert tmpl.render(flag=True, name="World") == "Hello World"
++        assert tmpl.render(flag=False, name="World") == "Hi World"
++
++    def test_explicit_variables(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans flag, x=42 %}Value: {{ x }}{% fallback %}Val: {{ x }}{% endctrans %}"
++        )
++        assert tmpl.render(flag=True) == "Value: 42"
++        assert tmpl.render(flag=False) == "Val: 42"
++
++    def test_plural(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans flag count %}{{ count }} item{% pluralize count %}"
++            "{{ count }} items{% fallback %}{{ count }} fb{% endctrans %}"
++        )
++        assert tmpl.render(flag=True, count=1) == "1 item"
++        assert tmpl.render(flag=True, count=5) == "5 items"
++        assert tmpl.render(flag=False, count=5) == "5 fb"
++
++    def test_trimmed(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{%- ctrans flag trimmed %}  hello\n  world  "
++            "{% fallback %}  fb  {% endctrans -%}"
++        )
++        assert tmpl.render(flag=True) == "hello world"
++        assert tmpl.render(flag=False) == "fb"
++
++    def test_trimmed_policy(self):
++        s = "{%- ctrans flag %}  hello\n  world  {% fallback %}  fb  {% endctrans -%}"
++        plain = self._env().from_string(s)
++        trimmed = self._env(trimmed=True).from_string(s)
++        assert plain.render(flag=True) == "  hello\n  world  "
++        assert plain.render(flag=False) == "  fb  "
++        assert trimmed.render(flag=True) == "hello world"
++        assert trimmed.render(flag=False) == "fb"
++
++    def test_notrimmed_override(self):
++        env = self._env(trimmed=True)
++        tmpl = env.from_string(
++            "{%- ctrans flag notrimmed %}  hello\n  world  "
++            "{% fallback %}  fb  {% endctrans -%}"
++        )
++        assert tmpl.render(flag=True) == "  hello\n  world  "
++        assert tmpl.render(flag=False) == "  fb  "
++
++    def test_percent_signs(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans flag %}100% done{% fallback %}99% fb{% endctrans %}"
++        )
++        assert tmpl.render(flag=True) == "100% done"
++        assert tmpl.render(flag=False) == "99% fb"
++
++    def test_percent_with_vars(self):
++        env = self._env()
++        tmpl = env.from_string(
++            "{% ctrans flag %}{{ name }} 100%{% fallback %}{{ name }} 99%{% endctrans %}"
++        )
++        assert tmpl.render(flag=True, name="x") == "x 100%"
++        assert tmpl.render(flag=False, name="x") == "x 99%"
++
++    def test_comma_optional(self):
++        env = self._env()
++        t1 = env.from_string(
++            "{% ctrans flag, count %}{{ count }} item"
++            "{% fallback %}{{ count }} fb{% endctrans %}"
++        )
++        t2 = env.from_string(
++            "{% ctrans flag count %}{{ count }} item"
++            "{% fallback %}{{ count }} fb{% endctrans %}"
++        )
++        assert t1.render(flag=True, count=3) == "3 item"
++        assert t2.render(flag=True, count=3) == "3 item"
++
++    def test_duplicate_variable_error(self):
++        env = self._env()
++        pytest.raises(
++            TemplateAssertionError,
++            env.from_string,
++            "{% ctrans flag, x=1, x=2 %}content"
++            "{% fallback %}fb{% endctrans %}",
++        )
++
++    def test_missing_fallback_error(self):
++        env = self._env()
++        pytest.raises(
++            TemplateSyntaxError,
++            env.from_string,
++            "{% ctrans flag %}content{% endctrans %}",
++        )
++
++    def test_unclosed_block_error(self):
++        env = self._env()
++        pytest.raises(
++            TemplateSyntaxError,
++            env.from_string,
++            "{% ctrans flag %}content{% fallback %}fb",
++        )
++
++    def test_plurlize_unknown_var_error(self):
++        env = self._env()
++        pytest.raises(
++            TemplateAssertionError,
++            env.from_string,
++            "{% ctrans flag %}no vars{% pluralize count %}items"
++            "{% fallback %}fb{% endctrans %}",
++        )
++
++    def test_newstyle(self):
++        env = self._env(newstyle=True)
++        tmpl = env.from_string(
++            "{% ctrans flag %}Hello {{ name }}{% fallback %}Hi {{ name }}{% endctrans %}"
++        )
++        assert tmpl.render(flag=True, name="World") == "Hello World"
++        assert tmpl.render(flag=False, name="World") == "Hi World"
++
++    def test_newstyle_plural(self):
++        env = self._env(newstyle=True)
++        tmpl = env.from_string(
++            "{% ctrans flag num %}{{ num }} apple{% pluralize num %}"
++            "{{ num }} apples{% fallback %}{{ num }} fb{% endctrans %}"
++        )
++        assert tmpl.render(flag=True, num=1) == "1 apple"
++        assert tmpl.render(flag=True, num=5) == "5 apples"
++        assert tmpl.render(flag=False, num=5) == "5 fb"
++
++    def test_newstyle_num_called_num(self):
++        env = self._env(newstyle=True)
++        source = env.compile(
++            "{% ctrans flag num=3 %}{{ num }} apple"
++            "{% pluralize %}{{ num }} apples"
++            "{% fallback %}{{ num }} fb{% endctrans %}",
++            raw=True,
++        )
++        # the generated code should not pass num twice as a kwarg
++        assert re.search(r"u?'%\(num\)s apple', u?'%\(num\)s apples', 3", source)
++
++
+ class TestAutoEscape:
+     def test_scoped_setting(self):
+         env = Environment(autoescape=True)
