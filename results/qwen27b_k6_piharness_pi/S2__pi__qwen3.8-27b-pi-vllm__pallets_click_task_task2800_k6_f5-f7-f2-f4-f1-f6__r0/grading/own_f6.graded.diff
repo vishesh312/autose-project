@@ -1,0 +1,110 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..cbcc171 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import collections.abc as cabc
++import copy
+ import enum
+ import errno
+ import inspect
+@@ -444,6 +445,76 @@ class Context:
+         )
+         return self._protected_args
+ 
++    #: Context attributes that must be deep copied in :meth:`save_state`
++    #: and :meth:`restore_state` so that nested object modifications are
++    #: isolated between the snapshot and the context.
++    _deep_state_attrs: t.ClassVar[frozenset[str]] = frozenset(
++        {
++            "params",
++            "args",
++            "_protected_args",
++            "_opt_prefixes",
++            "obj",
++            "_meta",
++            "default_map",
++            "_parameter_source",
++        }
++    )
++
++    #: Alias keys that may appear in a state snapshot and map to the
++    #: actual attribute names used by :class:`Context`.
++    _state_key_aliases: t.ClassVar[dict[str, str]] = {
++        "protected_args": "_protected_args",
++        "opt_prefixes": "_opt_prefixes",
++        "meta": "_meta",
++        "parameter_source": "_parameter_source",
++    }
++
++    def save_state(self) -> dict[str, t.Any]:
++        """Create a snapshot of the current context state.
++
++        The returned dictionary captures all current context attributes.
++        Attributes holding mutable state (``params``, ``args``,
++        ``_protected_args``, ``_opt_prefixes``, ``obj``, ``_meta``,
++        ``default_map``, and ``_parameter_source``) are deep copied so
++        that later modifications to the context do not affect the
++        snapshot and vice versa.
++
++        The snapshot can be passed to :meth:`restore_state` to revert
++        the context back to the captured state.
++
++        :return: A dictionary snapshot of the context state.
++        """
++        state: dict[str, t.Any] = {}
++
++        for key, value in self.__dict__.items():
++            if key in self._deep_state_attrs:
++                state[key] = copy.deepcopy(value)
++            else:
++                state[key] = value
++
++        return state
++
++    def restore_state(self, snapshot: dict[str, t.Any]) -> None:
++        """Restore the context state from a snapshot.
++
++        The snapshot must be a dictionary as returned by
++        :meth:`save_state`. All captured attributes are applied back to
++        this context. Deep-copied attributes are deep copied again when
++        applied so that the restored state is isolated from both the
++        snapshot and any subsequent context modifications.
++
++        :param snapshot: A dictionary snapshot as returned by
++            :meth:`save_state`.
++        """
++        for key, value in snapshot.items():
++            key = self._state_key_aliases.get(key, key)
++
++            if key in self._deep_state_attrs:
++                value = copy.deepcopy(value)
++
++            setattr(self, key, value)
++
+     def to_info_dict(self) -> dict[str, t.Any]:
+         """Gather information that could be useful for a tool generating
+         user-facing documentation. This traverses the entire CLI
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..774a58a 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -271,8 +271,14 @@ class ShellComplete:
+         :param incomplete: Value being completed. May be empty.
+         """
+         ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
+-        obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+-        return obj.shell_complete(ctx, incomplete)
++        # Snapshot the context state so that completion processing does
++        # not leak state changes back to the original context.
++        state = ctx.save_state()
++        try:
++            obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
++            return obj.shell_complete(ctx, incomplete)
++        finally:
++            ctx.restore_state(state)
+ 
+     def format_completion(self, item: CompletionItem) -> str:
+         """Format a completion item into the form recognized by the

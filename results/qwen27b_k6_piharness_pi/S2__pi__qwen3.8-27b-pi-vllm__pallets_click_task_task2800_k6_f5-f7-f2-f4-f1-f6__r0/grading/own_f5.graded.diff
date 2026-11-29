@@ -1,0 +1,57 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..5d6582a 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -280,6 +280,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        retry_cleanup: int | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +428,16 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if retry_cleanup is None and parent is not None:
++            retry_cleanup = parent.retry_cleanup
++
++        #: The maximum number of times a failed cleanup operation
++        #: registered with :meth:`call_on_close` is retried before
++        #: giving up and re-raising the exception. ``0`` means no
++        #: retries. Inherited from the parent context when not
++        #: specified.
++        self.retry_cleanup: int = retry_cleanup or 0
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -600,7 +611,26 @@ class Context:
+ 
+         :param f: The function to execute on teardown.
+         """
+-        return self._exit_stack.callback(f)
++        retry_cleanup = self.retry_cleanup
++
++        if retry_cleanup <= 0:
++            return self._exit_stack.callback(f)
++
++        def f_retry() -> t.Any:
++            import time
++
++            attempts = 0
++            while True:
++                try:
++                    return f()
++                except Exception:
++                    if attempts >= retry_cleanup:
++                        raise
++                    attempts += 1
++                    time.sleep(0.1 * (2 ** (attempts - 1)))
++
++        update_wrapper(f_retry, f)
++        return self._exit_stack.callback(f_retry)
+ 
+     def close(self) -> None:
+         """Invoke all close callbacks registered with
