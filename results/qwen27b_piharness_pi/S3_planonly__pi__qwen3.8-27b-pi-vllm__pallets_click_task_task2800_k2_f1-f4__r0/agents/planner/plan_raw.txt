@@ -1,0 +1,38 @@
+make_context already has `with ctx.scope(cleanup=False)`. Hmm — for f1, why is core.py being changed? Maybe the `ctx.scope(cleanup=False)` wrapping was added to make_context as part of the fix, but... it's already there here. Wait — maybe the current repo state is pre-fix, and the fix for f1 modifies _resolve_context in shell_completion, plus core.py for... Actually, the fix wraps make_context calls in a `with` statement within `_resolve_context`. But in the chain case it does `return ctx` while still inside the with... no, with the with statement, ctx gets closed. But `with cmd.make_context(...) as sub_ctx:` closes sub_ctx and... the task lists changes to core.py, so something in core.py also changes — maybe `Group.resolve_command` or something. Actually, the actual click fix (PR #2994?) wrapped things like `with cmd.make_context(...) as sub_ctx` inside shell_completion's `_resolve_context`. Did core.py change because... maybe the fix is that `make_context` no longer enters scope, and _resolve_context uses `with ctx.scope():`? In this repo, `make_context` already uses `ctx.scope(cleanup=False)` — that was added in click 8.2 for something else. The f1 fix is probably: since make_context doesn't keep the context open, shell_completion's _resolve_context needs to wrap in `with`. But what changes in core.py? Maybe `Group.resolve_command`? No way to know; the task says both files were modified. Could be docstring/versionchanged, or the change is that make_context in core.py should be left as is. For recall, include core.py with low-to-medium confidence and list likely candidates for the functions: make_context, Context.close, Context.scope? f1: core.py — probably nothing substantive, but include with low confidence.
+
+For f4: add a `cleanup_timeout` parameter to Context.__init__, and change Context.close to use a timeout mechanism, validation; shell_completion is updated to respect the timeout. Functions: Context.__init__, Context.close (timeout wrapper, possibly a new helper like `_close_with_timeout`), and in shell_completion _resolve_context (passing cleanup_timeout / with statement).
+
+Output JSON.
+
+```json
+{
+  "tasks": [
+    {"id": "f1", "files": [
+      {"path": "src/click/shell_completion.py", "functions": ["_resolve_context"], "confidence": "high"},
+      {"path": "src/click/core.py", "functions": ["Command.make_context", "Context.scope", "Context.close"], "confidence": "low"}
+    ]},
+    {"id": "f4", "files": [
+      {"path": "src/click/core.py", "functions": ["Context.__init__", "Context.close", "Command.make_context"], "confidence": "high"},
+      {"path": "src/click/shell_completion.py", "functions": ["_resolve_context", "ShellComplete.get_completions"], "confidence": "high"}
+    ]}
+  ]
+}
+```
+
+For f1, the core.py changes: probably `make_context` (making the ctx.scope handling resilient?) or a `versionchanged` note. I'll go with make_context and Context.scope.
+
+Both tasks touch `src/click/core.py` (the `Context` class at line 161: `__init__` at line 265, `scope` at line 485, `close` at line 605) and `src/click/shell_completion.py` (`_resolve_context` at around line 330). Task f1 centers on the fact that `_resolve_context` returns the context from `cli.make_context()` / `cmd.make_context()` without calling `__exit__`, so it needs a `with` wrapper; core.py is listed as a modification target, and `make_context` / the context manager protocol is involved. Task f4 adds a `cleanup_timeout` parameter with validation to `Context.__init__` and adds timeout handling to `Context.close`, and shell completion has to respect the new timeout when cleaning up context.
+```json
+{
+  "tasks": [
+    {"id": "f1", "files": [
+      {"path": "src/click/shell_completion.py", "functions": ["_resolve_context"], "confidence": "high"},
+      {"path": "src/click/core.py", "functions": ["Command.make_context", "Context.scope", "Context.close"], "confidence": "low"}
+    ]},
+    {"id": "f4", "files": [
+      {"path": "src/click/core.py", "functions": ["Context.__init__", "Context.close", "Command.make_context"], "confidence": "high"},
+      {"path": "src/click/shell_completion.py", "functions": ["_resolve_context", "ShellComplete.get_completions"], "confidence": "high"}
+    ]}
+  ]
+}
+```
