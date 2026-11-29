@@ -1,0 +1,275 @@
+{
+  "run": {
+    "experiment": "qwen27b_s4enc_fp8",
+    "bundle": "pallets_jinja_task/task1559/k2/f5-f8",
+    "pool": "pallets_jinja_task/task1559",
+    "k": 2,
+    "features": [
+      5,
+      8
+    ],
+    "strategy": "S4@harness_native_encourage",
+    "strategy_id": "S4",
+    "harness": "opencode",
+    "model": "qwen3.8-27b-fp8-vllm",
+    "repeat": 0,
+    "host": "pkgpu2",
+    "arch": "x86_64",
+    "started": 1795924953.798835,
+    "sandbox": {
+      "mode": "host-none",
+      "network": "open",
+      "files": "open",
+      "level": "off",
+      "allow": [
+        "localhost:8001"
+      ],
+      "gold": "hidden (landlock): dataset, parbench checkout, other workspaces"
+    }
+  },
+  "valid": true,
+  "correctness": {
+    "primary": "final",
+    "by_final": {
+      "final": {
+        "task_pass_rate": 1.0,
+        "bundle_success": true,
+        "passed": [
+          5,
+          8
+        ],
+        "lost_in_merge": []
+      }
+    },
+    "own_pass": {
+      "5": true,
+      "8": true
+    }
+  },
+  "cost": {
+    "usage": {
+      "input": 4444111,
+      "cached_input": 4087776,
+      "cache_write": 0,
+      "output": 105878,
+      "reasoning": 65220,
+      "cost_reported": null,
+      "calls": 107
+    },
+    "token_source": "proxy",
+    "usage_harness": {
+      "input": 2662417,
+      "cached_input": 2450784,
+      "cache_write": 0,
+      "output": 56969,
+      "reasoning": 38256,
+      "cost_reported": 0.0,
+      "calls": 38
+    },
+    "usage_proxy": {
+      "input": 4444111,
+      "cached_input": 4087776,
+      "cache_write": 0,
+      "output": 105878,
+      "reasoning": 65220,
+      "cost_reported": null,
+      "calls": 107
+    },
+    "usage_failed_attempts": {
+      "input": 0,
+      "cached_input": 0,
+      "cache_write": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 0
+    },
+    "cost_usd": 0.47617450000000006,
+    "cost_reported_usd": null,
+    "cost_list_usd": 0.47617450000000006,
+    "cost_per_solved_task": 0.23808725000000003,
+    "coordination_tokens": 0,
+    "coordination_overhead": 0.0,
+    "wasted_tokens": 0,
+    "repeated_reads": []
+  },
+  "time": {
+    "wall_clock_s": 4799.109832525253,
+    "agents_wall_s": 4799.109832525253,
+    "merge_s": 0.0,
+    "strategy_span_s": 4799.157952308655,
+    "agent_busy_s": 4799.103661298752,
+    "effective_parallelism": 0.999998714089338,
+    "container_setup_s": 0.3835427761077881,
+    "grading_s": 0.7212495803833008,
+    "nudges": 0,
+    "timeouts": 1
+  },
+  "merge": null,
+  "s3": null,
+  "agents": [
+    {
+      "agent_id": "solo",
+      "role": "solo",
+      "harness": "opencode",
+      "model": "qwen3.8-27b-fp8-vllm",
+      "feature_ids": [
+        5,
+        8
+      ],
+      "started": 1795924954.1830192,
+      "ended": 1795929753.2928517,
+      "busy_s": 4799.103661298752,
+      "usage": {
+        "input": 2662417,
+        "cached_input": 2450784,
+        "cache_write": 0,
+        "output": 56969,
+        "reasoning": 38256,
+        "cost_reported": 0.0,
+        "calls": 38
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 4444111,
+        "cached_input": 4087776,
+        "cache_write": 0,
+        "output": 105878,
+        "reasoning": 65220,
+        "cost_reported": null,
+        "calls": 107
+      },
+      "meter": {
+        "requests": 107,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 107
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.47617450000000006,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": true,
+      "returncode": 124,
+      "tool_calls": {
+        "shell": 32,
+        "read": 12,
+        "subagent": 2,
+        "edit": 1
+      },
+      "files_read": [
+        "/scratch/manas_ase/tmp/parbench-host-dcd65rx4/tmp/opencode/task2.patch",
+        "src/jinja2/ext.py",
+        "src/jinja2/nodes.py",
+        "src/jinja2/parser.py",
+        "tests/test_ext.py"
+      ],
+      "files_edited": [
+        "/scratch/manas_ase/tmp/parbench-host-dcd65rx4/tmp/opencode/verify_both.py"
+      ],
+      "subagent_calls": 2,
+      "patch_lines": 358,
+      "patch_files": [
+        "src/jinja2/ext.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795924954.183344,
+          "ended": 1795929753.2870052,
+          "returncode": 124,
+          "timed_out": true,
+          "usage": {
+            "input": 2662417,
+            "cached_input": 2450784,
+            "cache_write": 0,
+            "output": 56969,
+            "reasoning": 38256,
+            "cost_reported": 0.0,
+            "calls": 38
+          },
+          "num_turns": 38,
+          "session_id": "ses_dda87ef6affeS7b5xccGfoquCk",
+          "nudge_reason": null,
+          "final_text_tail": "\n\nMy mock `ng` function was ignoring the translation catalog. Let me debug the actual output:\n\n",
+          "error": null,
+          "proxy_usage": {
+            "input": 4444111,
+            "cached_input": 4087776,
+            "cache_write": 0,
+            "output": 105878,
+            "reasoning": 65220,
+            "cost_reported": null,
+            "calls": 107
+          }
+        }
+      ],
+      "error": null
+    }
+  ],
+  "grades": {
+    "own_solo": {
+      "5": {
+        "fid": 5,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 57,
+        "tests_failed": 0,
+        "duration_s": 0.6542091369628906,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s4enc_fp8/S4_harness_native_encourage__opencode__qwen3.8-27b-fp8-vllm__pallets_jinja_task_task1559_k2_f5-f8__r0/grading/own_solo.f5.log"
+      },
+      "8": {
+        "fid": 8,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 55,
+        "tests_failed": 0,
+        "duration_s": 0.6523211002349854,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s4enc_fp8/S4_harness_native_encourage__opencode__qwen3.8-27b-fp8-vllm__pallets_jinja_task_task1559_k2_f5-f8__r0/grading/own_solo.f8.log"
+      }
+    },
+    "final": {
+      "5": {
+        "fid": 5,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 57,
+        "tests_failed": 0,
+        "duration_s": 0.6542091369628906,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s4enc_fp8/S4_harness_native_encourage__opencode__qwen3.8-27b-fp8-vllm__pallets_jinja_task_task1559_k2_f5-f8__r0/grading/own_solo.f5.log"
+      },
+      "8": {
+        "fid": 8,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 55,
+        "tests_failed": 0,
+        "duration_s": 0.6523211002349854,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s4enc_fp8/S4_harness_native_encourage__opencode__qwen3.8-27b-fp8-vllm__pallets_jinja_task_task1559_k2_f5-f8__r0/grading/own_solo.f8.log"
+      }
+    }
+  }
+}
