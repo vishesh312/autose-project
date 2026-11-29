@@ -1,0 +1,115 @@
+{
+  "agent_id": "b1",
+  "role": "worker",
+  "harness": "opencode",
+  "model": "qwen3.8-27b-pi-vllm",
+  "feature_ids": [
+    1
+  ],
+  "started": 1795977981.5648508,
+  "ended": 1795978479.1528914,
+  "busy_s": 497.55105543136597,
+  "usage": {
+    "input": 201451,
+    "cached_input": 174048,
+    "cache_write": 0,
+    "output": 6461,
+    "reasoning": 0,
+    "cost_reported": 0.0,
+    "calls": 13
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": {
+    "input": 203538,
+    "cached_input": 174048,
+    "cache_write": 0,
+    "output": 6467,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 14
+  },
+  "meter": {
+    "requests": 14,
+    "requests_failed": 0,
+    "requests_usage_missing": 0,
+    "by_kind": {
+      "chat": 14
+    }
+  },
+  "token_source": "proxy",
+  "cost_list": 0.0222939,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "read": 2,
+    "shell": 8,
+    "edit": 3
+  },
+  "files_read": [
+    "src/click/shell_completion.py",
+    "tests/test_shell_completion.py"
+  ],
+  "files_edited": [
+    "src/click/shell_completion.py",
+    "tests/test_shell_completion.py"
+  ],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795977981.5656958,
+      "ended": 1795978479.1167512,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 201451,
+        "cached_input": 174048,
+        "cache_write": 0,
+        "output": 6461,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 13
+      },
+      "num_turns": 13,
+      "session_id": "ses_dd75ecc59ffeVrZR31XdLwkFFC",
+      "nudge_reason": null,
+      "final_text_tail": "All good \u2014 559 passed overall (test_basic.py has a pre-existing pytest 10 collection incompatibility, unrelated). Shell completion: 41 passed including the new regression test.\n\nDone. Summary of changes (f1 branch scope only):\n\n**`src/click/shell_completion.py`** \u2014 rewrote `_resolve_context` (src/click/shell_completion.py:546) so all three `make_context` call sites are wrapped in `with` blocks:\n- Top level: `with cli.make_context(prog_name, args.copy(), **ctx_args) as ctx:` with the whole `while` loop inside\n- Non-chained group: `with cmd.make_context(name, args, parent=ctx, resilient_parsing=True) as sub_ctx:` then rebind `ctx = sub_ctx` and recompute `args`\n- Chained group: `with cmd.make_context(name, args, parent=ctx, allow_extra_args=True, allow_interspersed_args=False, resilient_parsing=True) as sub_sub_ctx:`\n\nExisting kwargs unchanged; function still returns the innermost context (usable after close for the read-only `_resolve_incomplete` usage). No core.py changes.\n\n**`tests/test_shell_completion.py`** \u2014 appended `test_file_option_no_unclosed_file`: completing `-f` (type `File(\"r\")`) with an existing file path asserts no `ResourceWarning` is recorded (with `gc.collect()` to force GC). Verified the test fails on the pre-fix code (warning emitted) and passes with the fix.",
+      "error": null,
+      "proxy_usage": {
+        "input": 203538,
+        "cached_input": 174048,
+        "cache_write": 0,
+        "output": 6467,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 14
+      }
+    }
+  ],
+  "error": null
+}
