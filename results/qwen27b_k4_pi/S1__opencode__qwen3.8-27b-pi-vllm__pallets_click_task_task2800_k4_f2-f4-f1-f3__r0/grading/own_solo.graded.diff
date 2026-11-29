@@ -1,0 +1,285 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..f80add5 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -6,6 +6,7 @@ import errno
+ import inspect
+ import os
+ import sys
++import threading
+ import typing as t
+ from collections import abc
+ from collections import Counter
+@@ -228,6 +229,20 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param on_exit: An optional callback that is invoked when the context
++        exits (during cleanup). The callback receives the context object
++        as its only argument. Exceptions raised by the callback are
++        logged and do not interfere with normal context cleanup.
++    :param cleanup_timeout: A maximum time limit in seconds for
++        :meth:`close` operations. If the cleanup does not complete within
++        the given time it is abandoned so that the program is not blocked
++        indefinitely. Must be a positive number. ``None`` (the default)
++        means no timeout.
++    :param max_resources: A maximum number of resources that can be
++        registered with :meth:`with_resource` across this context and
++        all of its children. ``None`` (the default) means no limit.
++        Registering a resource beyond the limit raises a
++        :exc:`RuntimeError`.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +295,9 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
++        cleanup_timeout: float | None = None,
++        max_resources: int | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -432,6 +450,35 @@ class Context:
+         self._parameter_source: dict[str, ParameterSource] = {}
+         self._exit_stack = ExitStack()
+ 
++        #: An optional callback invoked when the context exits, receiving
++        #: the context object as its argument.
++        self.on_exit: t.Callable[[Context], t.Any] | None = on_exit
++
++        #: A maximum time limit for :meth:`close` operations, or ``None``
++        #: for no timeout.
++        self.cleanup_timeout: float | None = cleanup_timeout
++
++        if self.cleanup_timeout is not None:
++            if self.cleanup_timeout <= 0:
++                raise ValueError(
++                    "cleanup_timeout must be a positive number,"
++                    f" got {self.cleanup_timeout}."
++                )
++
++        #: A maximum number of resources that can be registered with
++        #: :meth:`with_resource`, or ``None`` for no limit.
++        if max_resources is None and parent is not None:
++            max_resources = parent.max_resources
++
++        self.max_resources: int | None = max_resources
++
++        #: Shared tracker of the number of resources currently registered
++        #: across this context and all of its children.
++        if parent is not None:
++            self._resource_tracker = parent._resource_tracker
++        else:
++            self._resource_tracker = [0]
++
+     @property
+     def protected_args(self) -> list[str]:
+         import warnings
+@@ -588,7 +635,23 @@ class Context:
+ 
+         .. versionadded:: 8.0
+         """
+-        return self._exit_stack.enter_context(context_manager)
++        if (
++            self.max_resources is not None
++            and self._resource_tracker[0] >= self.max_resources
++        ):
++            raise RuntimeError(
++                "Cannot register resource: the resource limit of"
++                f" {self.max_resources} has been reached."
++            )
++
++        resource = self._exit_stack.enter_context(context_manager)
++        self._resource_tracker[0] += 1
++
++        def _release_resource() -> None:
++            self._resource_tracker[0] -= 1
++
++        self._exit_stack.callback(_release_resource)
++        return resource
+ 
+     def call_on_close(self, f: t.Callable[..., t.Any]) -> t.Callable[..., t.Any]:
+         """Register a function to be called when the context tears down.
+@@ -607,10 +670,59 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
+-        self._exit_stack.close()
++        if self.cleanup_timeout is not None:
++            try:
++                self._run_close_with_timeout()
++            except TimeoutError:
++                import logging
++
++                logging.getLogger(__name__).warning(
++                    "Context cleanup timed out after %s seconds; the context"
++                    " was closed without completing all cleanup operations.",
++                    self.cleanup_timeout,
++                )
++        else:
++            self._close_resources()
++
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++        if self.on_exit is not None:
++            try:
++                self.on_exit(self)
++            except Exception:
++                import logging
++
++                logging.getLogger(__name__).exception(
++                    "Exception in context on_exit callback."
++                )
++
++    def _close_resources(self) -> None:
++        self._exit_stack.close()
++
++    def _run_close_with_timeout(self) -> None:
++        stack = self._exit_stack
++        result: list[BaseException | None] = []
++
++        def _target() -> None:
++            try:
++                stack.close()
++            except BaseException as e:
++                result.append(e)
++
++        thread = threading.Thread(target=_target)
++        thread.daemon = True
++        thread.start()
++        thread.join(self.cleanup_timeout)
++
++        if thread.is_alive():
++            raise TimeoutError(
++                f"Context cleanup did not complete within {self.cleanup_timeout} seconds."
++            )
++
++        if result:
++            raise result[0]
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``
+@@ -1123,6 +1235,7 @@ class Command:
+         info_name: str | None,
+         args: list[str],
+         parent: Context | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+         **extra: t.Any,
+     ) -> Context:
+         """This function when given an info name and arguments will kick
+@@ -1139,8 +1252,12 @@ class Command:
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
++        :param on_exit: an optional callback invoked when the context
++                        exits, receiving the context as its argument.
+         :param extra: extra keyword arguments forwarded to the context
+-                      constructor.
++                      constructor.  This includes the ``cleanup_timeout``
++                      and ``max_resources`` parameters of
++                      :class:`Context`.
+ 
+         .. versionchanged:: 8.0
+             Added the :attr:`context_class` attribute.
+@@ -1149,6 +1266,9 @@ class Command:
+             if key not in extra:
+                 extra[key] = value
+ 
++        if on_exit is not None:
++            extra["on_exit"] = on_exit
++
+         ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
+ 
+         with ctx.scope(cleanup=False):
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..c682896 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -544,44 +544,53 @@ def _resolve_context(
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
+-    ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+-    args = ctx._protected_args + ctx.args
+ 
+-    while args:
+-        command = ctx.command
++    with cli.make_context(prog_name, args.copy(), **ctx_args) as ctx:
++        args = ctx._protected_args + ctx.args
+ 
+-        if isinstance(command, Group):
+-            if not command.chain:
+-                name, cmd, args = command.resolve_command(ctx, args)
++        while args:
++            command = ctx.command
+ 
+-                if cmd is None:
+-                    return ctx
+-
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
+-                args = ctx._protected_args + ctx.args
+-            else:
+-                sub_ctx = ctx
+-
+-                while args:
++            if isinstance(command, Group):
++                if not command.chain:
+                     name, cmd, args = command.resolve_command(ctx, args)
+ 
+                     if cmd is None:
+                         return ctx
+ 
+-                    sub_ctx = cmd.make_context(
+-                        name,
+-                        args,
+-                        parent=ctx,
+-                        allow_extra_args=True,
+-                        allow_interspersed_args=False,
+-                        resilient_parsing=True,
+-                    )
+-                    args = sub_ctx.args
+-
+-                ctx = sub_ctx
+-                args = [*sub_ctx._protected_args, *sub_ctx.args]
+-        else:
+-            break
++                    with cmd.make_context(
++                        name, args, parent=ctx, resilient_parsing=True
++                    ) as sub_ctx:
++                        pass
++
++                    ctx = sub_ctx
++                    args = ctx._protected_args + ctx.args
++                else:
++                    sub_ctx = ctx
++
++                    while args:
++                        name, cmd, args = command.resolve_command(ctx, args)
++
++                        if cmd is None:
++                            return ctx
++
++                        with cmd.make_context(
++                            name,
++                            args,
++                            parent=ctx,
++                            allow_extra_args=True,
++                            allow_interspersed_args=False,
++                            resilient_parsing=True,
++                        ) as sub_sub_ctx:
++                            pass
++
++                        sub_ctx = sub_sub_ctx
++                        args = sub_ctx.args
++
++                    ctx = sub_ctx
++                    args = [*sub_ctx._protected_args, *sub_ctx.args]
++            else:
++                break
+ 
+     return ctx
+ 
