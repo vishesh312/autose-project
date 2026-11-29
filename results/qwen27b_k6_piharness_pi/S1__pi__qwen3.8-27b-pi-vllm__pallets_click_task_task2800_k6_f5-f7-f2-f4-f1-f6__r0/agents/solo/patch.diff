@@ -1,0 +1,394 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..0974aea 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -6,6 +6,7 @@ import errno
+ import inspect
+ import os
+ import sys
++import threading
+ import typing as t
+ from collections import abc
+ from collections import Counter
+@@ -280,6 +281,10 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        retry_cleanup: int = 0,
++        validate_nesting: bool = False,
++        cleanup_timeout: float | None = None,
++        on_exit: t.Callable[["Context"], t.Any] | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -432,6 +437,37 @@ class Context:
+         self._parameter_source: dict[str, ParameterSource] = {}
+         self._exit_stack = ExitStack()
+ 
++        # Retry logic for cleanup operations. When a cleanup callback
++        # fails, it is retried up to ``retry_cleanup`` times with
++        # exponential backoff before the original exception is re-raised.
++        # Inherited from the parent context when not specified.
++        if retry_cleanup is None:
++            retry_cleanup = parent.retry_cleanup if parent is not None else 0
++        self.retry_cleanup: int = retry_cleanup
++
++        # Strict validation of the parent/child context hierarchy.
++        # Inherited from the parent context when not explicitly set.
++        if validate_nesting is None:
++            validate_nesting = parent.validate_nesting if parent is not None else False
++        self.validate_nesting: bool = validate_nesting
++
++        # Track child contexts created via :meth:`_make_sub_context` so
++        # that :meth:`close` can validate they were closed first when
++        # ``validate_nesting`` is enabled.
++        self._child_contexts: set[Context] = set()
++
++        # Maximum time in seconds that :meth:`close` cleanup may run for.
++        # ``None`` (the default) means no timeout.
++        if cleanup_timeout is not None and cleanup_timeout <= 0:
++            raise ValueError(
++                "cleanup_timeout must be a positive value "
++                f"(got {cleanup_timeout!r})."
++            )
++        self.cleanup_timeout: float | None = cleanup_timeout
++
++        # Optional callback invoked with the context during :meth:`close`.
++        self._on_exit: t.Callable[[Context], t.Any] | None = on_exit
++
+     @property
+     def protected_args(self) -> list[str]:
+         import warnings
+@@ -598,18 +634,178 @@ class Context:
+         protocol which would be used in a ``with`` statement should be
+         registered with :meth:`with_resource` instead.
+ 
++        If :attr:`retry_cleanup` is greater than zero, the function is
++        retried on failure with exponential backoff up to that many
++        times before the exception is re-raised.
++
+         :param f: The function to execute on teardown.
+         """
++        if self.retry_cleanup:
++            import time
++
++            def wrapped() -> t.Any:  # type: ignore[misc]
++                attempts = 1 + self.retry_cleanup
++                delay = 0.05
++                last_exc: BaseException | None = None
++
++                for _ in range(attempts):
++                    try:
++                        return f()
++                    except BaseException as e:
++                        last_exc = e
++                        time.sleep(delay)
++                        delay *= 2
++
++                assert last_exc is not None
++                raise last_exc
++
++            return self._exit_stack.callback(wrapped)
++
+         return self._exit_stack.callback(f)
+ 
++    def _invoke_on_exit(self) -> None:
++        """Invoke the ``on_exit`` callback if one was registered.
++
++        Errors in the callback are swallowed so they do not interfere
++        with normal context cleanup.
++        """
++        if self._on_exit is None:
++            return
++
++        try:
++            self._on_exit(self)
++        except Exception:
++            pass
++
++    def _run_cleanup(self) -> None:
++        """Actually perform the exit stack cleanup."""
++        # Detach from the parent's child tracking now that this context
++        # is being closed.
++        if self.parent is not None and self in self.parent._child_contexts:
++            self.parent._child_contexts.discard(self)
++
++        self._exit_stack.close()
++        # In case the context is reused, create a new exit stack.
++        self._exit_stack = ExitStack()
++
+     def close(self) -> None:
+         """Invoke all close callbacks registered with
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
++
++        .. versionchanged:: 8.2
++            When :attr:`validate_nesting` is enabled, closing a context
++            that still has open child contexts raises :class:`RuntimeError`.
+         """
+-        self._exit_stack.close()
+-        # In case the context is reused, create a new exit stack.
+-        self._exit_stack = ExitStack()
++        if self.validate_nesting and self._child_contexts:
++            open_children = ", ".join(
++                sorted(c.command_name() for c in self._child_contexts)
++            )
++            raise RuntimeError(
++                f"Context {self.info_name!r} cannot be closed while "
++                f"{len(self._child_contexts)} child context(s) "
++                f"({open_children}) are still open."
++            )
++
++        if self.cleanup_timeout is not None:
++            result: list[BaseException | None] = [None]
++
++            def run() -> None:
++                try:
++                    self._run_cleanup()
++                except BaseException as e:  # noqa: BLE001 - propagated below
++                    result[0] = e
++
++            thread = threading.Thread(target=run, daemon=True)
++            thread.start()
++            thread.join(self.cleanup_timeout)
++
++            if thread.is_alive():
++                # Cleanup exceeded the timeout; give up on it rather
++                # than hanging the caller.
++                return
++
++            if result[0] is not None:
++                raise result[0]
++        else:
++            self._run_cleanup()
++
++        self._invoke_on_exit()
++
++    def command_name(self) -> str:
++        """Return a best-effort name for this context's command."""
++        if self.info_name is not None:
++            return self.info_name
++        command = self.command
++        name = getattr(command, "name", None)
++        return name if isinstance(name, str) else type(command).__name__
++
++    def save_state(self) -> dict[str, t.Any]:
++        """Capture a snapshot of the current context state.
++
++        The returned dictionary contains deep copies of the context's
++        mutable state so that later modifications to the context do not
++        affect the snapshot, and vice versa.
++
++        :return: A dictionary describing the snapshot. See
++            :meth:`restore_state`.
++        """
++        import copy
++
++        snapshot: dict[str, t.Any] = {
++            "params": copy.deepcopy(self.params),
++            "args": list(self.args),
++            "_protected_args": list(self._protected_args),
++            "_opt_prefixes": set(self._opt_prefixes),
++            "obj": copy.deepcopy(self.obj),
++            "_meta": copy.deepcopy(self._meta),
++            "default_map": copy.deepcopy(self.default_map),
++            "_parameter_source": copy.deepcopy(self._parameter_source),
++        }
++
++        # Capture any further public/protected instance attributes.
++        for key, value in vars(self).items():
++            if key in snapshot or key == "_exit_stack":
++                continue
++
++            try:
++                snapshot[key] = copy.deepcopy(value)
++            except Exception:
++                # Values like the exit stack or open files cannot be
++                # deep copied; store a reference instead.
++                snapshot[key] = value
++
++        return snapshot
++
++    def restore_state(self, snapshot: dict[str, t.Any]) -> None:
++        """Restore the context state from a snapshot created by
++        :meth:`save_state`.
++
++        :param snapshot: The dictionary returned by :meth:`save_state`.
++        """
++        self.params = snapshot.get("params", {})
++        self.args = snapshot.get("args", [])
++        self._protected_args = snapshot.get("_protected_args", [])
++        self._opt_prefixes = snapshot.get("_opt_prefixes", set())
++        self.obj = snapshot.get("obj")
++        self._meta = snapshot.get("_meta", {})
++        self.default_map = snapshot.get("default_map")
++        self._parameter_source = snapshot.get("_parameter_source", {})
++
++        # Restore any other attributes that were captured.
++        for key, value in snapshot.items():
++            if key in (
++                "params",
++                "args",
++                "_protected_args",
++                "_opt_prefixes",
++                "obj",
++                "_meta",
++                "default_map",
++                "_parameter_source",
++            ):
++                continue
++            setattr(self, key, value)
+ 
+     @property
+     def command_path(self) -> str:
+@@ -728,7 +924,15 @@ class Context:
+ 
+         :meta private:
+         """
+-        return type(self)(command, info_name=command.name, parent=self)
++        ctx = type(self)(command, info_name=command.name, parent=self)
++
++        if self.validate_nesting:
++            # Children inherit validation and are tracked so the parent
++            # can ensure they are closed before it is.
++            ctx.validate_nesting = True
++            self._child_contexts.add(ctx)
++
++        return ctx
+ 
+     @t.overload
+     def invoke(
+@@ -1149,7 +1353,14 @@ class Command:
+             if key not in extra:
+                 extra[key] = value
+ 
+-        ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
++        on_exit = extra.pop("on_exit", None)
++
++        if on_exit is not None:
++            ctx = self.context_class(
++                self, info_name=info_name, parent=parent, on_exit=on_exit, **extra
++            )
++        else:
++            ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
+ 
+         with ctx.scope(cleanup=False):
+             self.parse_args(ctx, args)
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..1342b0c 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -4,6 +4,7 @@ import collections.abc as cabc
+ import os
+ import re
+ import typing as t
++from contextlib import ExitStack
+ from gettext import gettext as _
+ 
+ from .core import Argument
+@@ -270,9 +271,17 @@ class ShellComplete:
+         :param args: List of complete args before the incomplete value.
+         :param incomplete: Value being completed. May be empty.
+         """
+-        ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
+-        obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+-        return obj.shell_complete(ctx, incomplete)
++        # Use a state snapshot so completion processing does not leak
++        # state changes back to the caller's context.
++        with ExitStack() as stack:
++            ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
++            snapshot = ctx.save_state()
++            stack.callback(ctx.restore_state, snapshot)
++            # Ensure the context (and any file handles opened during
++            # parsing) are always closed when we are done.
++            stack.callback(ctx.close)
++            obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
++            return obj.shell_complete(ctx, incomplete)
+ 
+     def format_completion(self, item: CompletionItem) -> str:
+         """Format a completion item into the form recognized by the
+@@ -544,44 +553,54 @@ def _resolve_context(
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
+-    ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+-    args = ctx._protected_args + ctx.args
++    # Disable nesting validation during completion because the context
++    # lifecycle used here does not follow the normal parent/child close
++    # ordering.
++    ctx_args["validate_nesting"] = False
+ 
+-    while args:
+-        command = ctx.command
++    with cli.make_context(prog_name, args.copy(), **ctx_args) as ctx:
++        args = ctx._protected_args + ctx.args
+ 
+-        if isinstance(command, Group):
+-            if not command.chain:
+-                name, cmd, args = command.resolve_command(ctx, args)
++        while args:
++            command = ctx.command
+ 
+-                if cmd is None:
+-                    return ctx
+-
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
+-                args = ctx._protected_args + ctx.args
+-            else:
+-                sub_ctx = ctx
+-
+-                while args:
++            if isinstance(command, Group):
++                if not command.chain:
+                     name, cmd, args = command.resolve_command(ctx, args)
+ 
+                     if cmd is None:
+                         return ctx
+ 
+-                    sub_ctx = cmd.make_context(
+-                        name,
+-                        args,
+-                        parent=ctx,
+-                        allow_extra_args=True,
+-                        allow_interspersed_args=False,
+-                        resilient_parsing=True,
+-                    )
+-                    args = sub_ctx.args
+-
+-                ctx = sub_ctx
+-                args = [*sub_ctx._protected_args, *sub_ctx.args]
+-        else:
+-            break
++                    with cmd.make_context(
++                        name, args, parent=ctx, resilient_parsing=True
++                    ) as sub_ctx:
++                        args = sub_ctx._protected_args + sub_ctx.args
++
++                    ctx = sub_ctx
++                else:
++                    sub_ctx = ctx
++
++                    while args:
++                        name, cmd, args = command.resolve_command(ctx, args)
++
++                        if cmd is None:
++                            return ctx
++
++                        sub_ctx = cmd.make_context(
++                            name,
++                            args,
++                            parent=ctx,
++                            allow_extra_args=True,
++                            allow_interspersed_args=False,
++                            resilient_parsing=True,
++                            validate_nesting=False,
++                        )
++                        args = sub_ctx.args
++
++                    ctx = sub_ctx
++                    args = [*sub_ctx._protected_args, *sub_ctx.args]
++            else:
++                break
+ 
+     return ctx
+ 
