@@ -1,0 +1,89 @@
+{
+  "agent_id": "f4",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    4
+  ],
+  "started": 1795975200.635817,
+  "ended": 1795975444.5007849,
+  "busy_s": 243.71959400177002,
+  "usage": {
+    "input": 1538994,
+    "cached_input": 1412593,
+    "cache_write": 0,
+    "output": 7493,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 44
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    3
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 35,
+    "read": 4,
+    "other": 1,
+    "edit": 3
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795975200.637922,
+      "ended": 1795975444.357516,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 1538994,
+        "cached_input": 1412593,
+        "cache_write": 0,
+        "output": 7493,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 44
+      },
+      "num_turns": 1,
+      "session_id": "f94827b7-3d22-4955-a069-def4d516f6df",
+      "nudge_reason": null,
+      "final_text_tail": "Deterministic parse fingerprinting for `ToolCalls` has been implemented in `dspy/adapters/types/tool.py` along with unit tests in `tests/adapters/test_tool.py`.\n\n### Summary of Changes\n\n1. **Canonicalization Helper (`canonicalize_args`)**:\n   - Added `canonicalize_args` function to recursively process tool arguments.\n   - Sorts dictionary keys.\n   - Recursively converts tuples to lists.\n   - Trims leading and trailing whitespace from string values.\n   - Retains proper types for numbers, booleans, and nulls without unwanted type coercion.\n\n2. **Fingerprint & ID Generation on `ToolCall`**:\n   - Added `fingerprint: str` (64-character SHA-256 hex string) and `id: str` (first 8 characters of the hex string) as frozen fields on `ToolCalls.ToolCall`.\n   - In `ToolCalls.ToolCall.__init__`, constructs a canonical representation including `name` and canonicalized `args`.\n   - Serializes using `json.dumps(..., sort_keys=True, separators=(\",\", \":\"))` and hashes with `hashlib.sha256`.\n   - Fields are computed once at creation time and are read-only.\n\n3. **Tests**:\n   - Added unit tests covering deterministic fingerprints across key orders and extra whitespace, tuple-to-list handling, nested dictionaries, differing tool names, immutability of `fingerprint` and `id`, and integration in `ToolCalls.from_dict_list`.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

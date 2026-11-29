@@ -1,0 +1,94 @@
+diff --git a/docs/docs/static/.nojekyll b/docs/docs/static/.nojekyll
+deleted file mode 100644
+index e69de29b..00000000
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..6fce4eae 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,12 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, Field, TypeAdapter, create_model
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,13 +257,69 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize(val: Any) -> Any:
++    """Canonicalize a value for stable fingerprint generation.
++
++    Sorts dict keys recursively, converts tuples to lists, trims leading and
++    trailing whitespace from strings, and preserves numeric/boolean types unchanged.
++    """
++    if isinstance(val, dict):
++        return {k: canonicalize(v) for k, v in sorted(val.items())}
++    elif isinstance(val, (list, tuple)):
++        return [canonicalize(item) for item in val]
++    elif isinstance(val, str):
++        return val.strip()
++    return val
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = Field(default="", frozen=True)
++        id: str = Field(default="", frozen=True)
++
++        def __init__(self, name: str | None = None, args: dict[str, Any] | None = None, **data: Any):
++            if name is not None:
++                data["name"] = name
++            if args is not None:
++                data["args"] = args
++            if "fingerprint" not in data or not data["fingerprint"]:
++                canonical_obj = {"name": data.get("name", ""), "args": canonicalize(data.get("args", {}))}
++                serialized = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++                hash_hex = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++                data["fingerprint"] = hash_hex
++                data["id"] = hash_hex[:8]
++            super().__init__(**data)
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except Exception:
++                return data
++
++        def _is_tool_call_dict(item: Any) -> bool:
++            return isinstance(item, dict) and "name" in item and "args" in item
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if _is_tool_call_dict(data):
++                return {"tool_calls": [data]}
++        elif isinstance(data, list):
++            if all(_is_tool_call_dict(item) for item in data):
++                return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+diff --git a/dspy/dsp/__init__.py b/dspy/dsp/__init__.py
+deleted file mode 100644
+index e69de29b..00000000

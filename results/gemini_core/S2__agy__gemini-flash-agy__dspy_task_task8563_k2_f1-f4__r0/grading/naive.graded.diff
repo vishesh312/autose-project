@@ -1,0 +1,50 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..c095d4a6 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,10 @@
+ import asyncio
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -261,6 +262,33 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++
++        parsed_data = data
++        if isinstance(data, str):
++            try:
++                parsed_data = json.loads(data)
++            except Exception:
++                pass
++
++        if isinstance(parsed_data, dict):
++            if "tool_calls" in parsed_data:
++                return parsed_data
++            if "name" in parsed_data and "args" in parsed_data:
++                return {"tool_calls": [parsed_data]}
++            return parsed_data
++
++        if isinstance(parsed_data, list):
++            if all(isinstance(item, dict) and "name" in item and "args" in item for item in parsed_data):
++                return {"tool_calls": parsed_data}
++            return parsed_data
++
++        return parsed_data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
