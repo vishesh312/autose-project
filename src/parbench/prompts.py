@@ -58,3 +58,34 @@ def planner(features: list[Feature], repo: str = "/workspace/repo") -> str:
     """S3 planner: tasks are labelled by feature id (f1, f4, ...) so the plan can name them unambiguously."""
     tasks = "\n\n".join(f"### Task f{f.fid}\n\n{f.description.strip()}" for f in features)
     return render("planner", repo=repo, k=len(features), tasks=tasks, ids=", ".join(f"f{f.fid}" for f in features))
+
+
+def _labelled(features: list[Feature]) -> str:
+    return "\n\n".join(f"### Task f{f.fid}\n\n{f.description.strip()}" for f in features)
+
+
+SPLIT_RULES = {
+    "split": ("Split the tasks into groups so that the work is balanced and the branches are easy to merge: tasks "
+              "that change the same code usually belong in the same group. If splitting does not help, put all "
+              "tasks in one group."),
+    "split2": ("Split the tasks into exactly two groups (one per developer) so that the work is balanced and the "
+               "branches are as easy to merge as possible."),
+}
+
+
+def s3_split(features: list[Feature], rule: str, repo: str = "/workspace/repo") -> str:
+    """S3@split / S3@split2 planner: assigns tasks to at most two branches."""
+    return render("s3_split", repo=repo, k=len(features), tasks=_labelled(features), split_rule=SPLIT_RULES[rule],
+                  ids=", ".join(f"f{f.fid}" for f in features))
+
+
+def merge_agent(features: list[Feature], branches: list[tuple[str, str]], repo: str = "/workspace/repo",
+                max_chars: int = 60000) -> str:
+    """Fully LLM-driven merge: branch names + their diffs vs base (each cut at max_chars)."""
+    diffs = []
+    for name, patch in branches:
+        body = patch if len(patch) <= max_chars else (
+            patch[:max_chars] + f"\n... (cut; run `git diff HEAD {name}` for the rest)\n")
+        diffs.append(f"### Branch `{name}`\n\n```diff\n{body}```")
+    return render("merge_agent", repo=repo, n=len(branches), tasks=tasks_block(features),
+                  branches=", ".join(f"`{n}`" for n, _ in branches), diffs="\n\n".join(diffs))

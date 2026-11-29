@@ -1,0 +1,25 @@
+# S3 iteration (2026-11-29): barebones S3 variants with agy + Gemini 3.8 Flash (low thinking, the cheapest agy
+# model) on no-Docker host pools. Iteration set: 3 pools, k=2, the same bundles as the Qwen runs.
+#   S3@lead    one session; subagents available and suggested where tasks are independent (not required)
+#   S3@split   planner puts tasks on <= 2 branches; branches run in parallel; merged by one agent (mode `agent`)
+#   S3@split2  same, always two branches
+# S1 is rerun as the baseline: older agy runs could not run the repo's tests (no host pools then).
+name: s3v3_agy
+dataset: external/CooperBench/dataset
+subset: core
+k: [2]
+bundles_per_pool: 1
+seed: 0
+strategies: [S1, S3@lead, S3@split, S3@split2]
+harnesses: [agy]
+models: [gemini-flash-agy]
+repeats: 1
+agent_timeout_s: 1800
+max_nudges: 1
+max_parallel_runs: 1                # one account logged in: keep quota use low
+grade_parallel: 2
+merge: {modes: [naive, llm, agent]}   # last mode is the primary result
+pools:
+- pallets_click_task/task2800
+- pallets_jinja_task/task1621
+- pallets_jinja_task/task1559
