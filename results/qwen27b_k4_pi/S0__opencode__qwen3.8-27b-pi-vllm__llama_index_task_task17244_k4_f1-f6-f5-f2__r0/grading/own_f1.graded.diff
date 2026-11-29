@@ -1,0 +1,39 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..5b6c483 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -75,14 +75,32 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        # Check if the image is already base64-encoded
++        is_already_b64 = self._is_base64(self.image)
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            # Use decoded bytes for MIME type guessing if the image is already base64
++            if is_already_b64:
++                decoded = base64.b64decode(self.image)
++                guess = filetype.guess(decoded)
++            else:
++                guess = filetype.guess(self.image)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
++        if not is_already_b64:
++            self.image = base64.b64encode(self.image)
+ 
+         return self
+ 
++    @staticmethod
++    def _is_base64(data: bytes) -> bool:
++        """Check if the data is already base64-encoded."""
++        try:
++            base64.b64decode(data, validate=True)
++            return True
++        except (ValueError, base64.binascii.Error):
++            return False
++
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+         """Resolve an image such that PIL can read it.
+ 
