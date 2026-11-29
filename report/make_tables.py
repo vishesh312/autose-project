@@ -675,4 +675,9 @@ for var in ("lead", "assisted", "force", "split", "workflow"):
     macro(f"vThree{var.capitalize()}Sub", ",".join(str(x["subagent_calls"]) for x in r_) or "--")
     macro(f"vThree{var.capitalize()}N", len(r_))
 macro("vThreeN", len(v3))
+import subprocess  # noqa: E402
+
+col = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", str(ROOT / "tests")],
+                     capture_output=True, text=True, cwd=ROOT).stdout
+macro("testCount", sum(1 for line in col.splitlines() if "::" in line))
 (OUT / "stats.tex").write_text("\n".join(mac) + "\n")
