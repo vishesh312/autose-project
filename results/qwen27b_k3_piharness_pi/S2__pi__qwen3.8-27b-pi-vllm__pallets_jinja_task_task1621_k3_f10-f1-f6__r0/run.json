@@ -1,0 +1,852 @@
+{
+  "run": {
+    "experiment": "qwen27b_k3_piharness_pi",
+    "bundle": "pallets_jinja_task/task1621/k3/f10-f1-f6",
+    "pool": "pallets_jinja_task/task1621",
+    "k": 3,
+    "features": [
+      10,
+      1,
+      6
+    ],
+    "strategy": "S2",
+    "strategy_id": "S2",
+    "harness": "pi",
+    "model": "qwen3.8-27b-pi-vllm",
+    "repeat": 0,
+    "host": "pkgpu2",
+    "arch": "x86_64",
+    "started": 1795967690.976148,
+    "sandbox": {
+      "mode": "host-none",
+      "network": "open",
+      "files": "open",
+      "level": "off",
+      "allow": [
+        "localhost:8002"
+      ],
+      "gold": "hidden (landlock): dataset, parbench checkout, other workspaces"
+    }
+  },
+  "valid": true,
+  "correctness": {
+    "primary": "llm",
+    "by_final": {
+      "naive": {
+        "task_pass_rate": 0.3333333333333333,
+        "bundle_success": false,
+        "passed": [
+          1
+        ],
+        "lost_in_merge": [
+          6
+        ]
+      },
+      "union": {
+        "task_pass_rate": 0.0,
+        "bundle_success": false,
+        "passed": [],
+        "lost_in_merge": [
+          1,
+          6
+        ]
+      },
+      "llm": {
+        "task_pass_rate": 1.0,
+        "bundle_success": true,
+        "passed": [
+          10,
+          1,
+          6
+        ],
+        "lost_in_merge": []
+      }
+    },
+    "own_pass": {
+      "10": false,
+      "1": true,
+      "6": true
+    }
+  },
+  "cost": {
+    "usage": {
+      "input": 205199,
+      "cached_input": 139552,
+      "cache_write": 0,
+      "output": 16592,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 21
+    },
+    "token_source": "proxy",
+    "usage_harness": {
+      "input": 205199,
+      "cached_input": 139552,
+      "cache_write": 0,
+      "output": 16592,
+      "reasoning": 0,
+      "cost_reported": 0.0,
+      "calls": 21
+    },
+    "usage_proxy": {
+      "input": 205199,
+      "cached_input": 139552,
+      "cache_write": 0,
+      "output": 16592,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 21
+    },
+    "usage_failed_attempts": {
+      "input": 0,
+      "cached_input": 0,
+      "cache_write": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 0
+    },
+    "cost_usd": 0.0254975,
+    "cost_reported_usd": null,
+    "cost_list_usd": 0.0254975,
+    "cost_per_solved_task": 0.008499166666666667,
+    "coordination_tokens": 76859,
+    "coordination_overhead": 0.34653795690537487,
+    "wasted_tokens": 0,
+    "repeated_reads": [
+      "src/jinja2/loaders.py"
+    ]
+  },
+  "time": {
+    "wall_clock_s": 623.5813891887665,
+    "agents_wall_s": 361.4128978252411,
+    "merge_s": 262.1684913635254,
+    "strategy_span_s": 623.983868598938,
+    "agent_busy_s": 869.7410218715668,
+    "effective_parallelism": 1.3947514100814264,
+    "container_setup_s": 0.7034714221954346,
+    "grading_s": 7.265812397003174,
+    "nudges": 0,
+    "timeouts": 0
+  },
+  "merge": {
+    "pairwise": [
+      {
+        "a": "f10",
+        "b": "f1",
+        "conflict": false,
+        "files": []
+      },
+      {
+        "a": "f10",
+        "b": "f6",
+        "conflict": true,
+        "files": [
+          "src/jinja2/loaders.py"
+        ]
+      },
+      {
+        "a": "f1",
+        "b": "f6",
+        "conflict": true,
+        "files": [
+          "src/jinja2/loaders.py"
+        ]
+      }
+    ],
+    "conflict_rate": 0.6666666666666666,
+    "overlap_lines": 9,
+    "modes": {
+      "naive": {
+        "lost_features": [
+          6
+        ],
+        "steps": [
+          {
+            "branch": "f10",
+            "feature_ids": [
+              10
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f6",
+            "feature_ids": [
+              6
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "src/jinja2/loaders.py"
+            ],
+            "outcome": "skipped"
+          }
+        ],
+        "resolver_agents": []
+      },
+      "union": {
+        "lost_features": [],
+        "steps": [
+          {
+            "branch": "f10",
+            "feature_ids": [
+              10
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f6",
+            "feature_ids": [
+              6
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          }
+        ],
+        "resolver_agents": []
+      },
+      "llm": {
+        "lost_features": [],
+        "steps": [
+          {
+            "branch": "f10",
+            "feature_ids": [
+              10
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f1",
+            "feature_ids": [
+              1
+            ],
+            "conflicted": false,
+            "conflict_files": [],
+            "outcome": "merged"
+          },
+          {
+            "branch": "f6",
+            "feature_ids": [
+              6
+            ],
+            "conflicted": true,
+            "conflict_files": [
+              "src/jinja2/loaders.py"
+            ],
+            "outcome": "resolved"
+          }
+        ],
+        "resolver_agents": [
+          "resolver_f6"
+        ]
+      }
+    }
+  },
+  "s3": null,
+  "agents": [
+    {
+      "agent_id": "f10",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        10
+      ],
+      "started": 1795967691.345285,
+      "ended": 1795967856.6852458,
+      "busy_s": 165.29178595542908,
+      "usage": {
+        "input": 40674,
+        "cached_input": 26656,
+        "cache_write": 0,
+        "output": 3052,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 5
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 40674,
+        "cached_input": 26656,
+        "cache_write": 0,
+        "output": 3052,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 5
+      },
+      "meter": {
+        "requests": 5,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 5
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.004983000000000001,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 1,
+        "shell": 2
+      },
+      "files_read": [
+        "src/jinja2/loaders.py"
+      ],
+      "files_edited": [
+        "src/jinja2/loaders.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 39,
+      "patch_files": [
+        "src/jinja2/loaders.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795967691.3461473,
+          "ended": 1795967856.6379333,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 40674,
+            "cached_input": 26656,
+            "cache_write": 0,
+            "output": 3052,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 5
+          },
+          "num_turns": 5,
+          "session_id": "766811981bbb449cb10b6044123b3f7c",
+          "nudge_reason": null,
+          "final_text_tail": "All tests pass. Implementation complete.\n\nSummary of changes to `src/jinja2/loaders.py`:\n- **BaseLoader**: added `__init__` with `_aliases` dict, `add_alias(alias, target)`, `remove_alias(alias)` (safe on missing), and `_resolve_alias` (single-level, no chaining). Base `get_source` resolves alias before raising.\n- **Subclasses** (`FileSystemLoader`, `PackageLoader`, `DictLoader`, `FunctionLoader`, `PrefixLoader`, `ChoiceLoader`, `ModuleLoader`): call `super().__init__()` and resolve the alias at the start of `get_source` (or `load` for `ModuleLoader`, since it has no source access). Errors reference the resolved target name, overwriting aliases works, and aliases can be empty/special strings since they're plain dict keys.",
+          "error": null,
+          "proxy_usage": {
+            "input": 40674,
+            "cached_input": 26656,
+            "cache_write": 0,
+            "output": 3052,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 5
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "f1",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        1
+      ],
+      "started": 1795967691.3452368,
+      "ended": 1795967774.1966875,
+      "busy_s": 82.80562829971313,
+      "usage": {
+        "input": 27946,
+        "cached_input": 15680,
+        "cache_write": 0,
+        "output": 1424,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 4
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 27946,
+        "cached_input": 15680,
+        "cache_write": 0,
+        "output": 1424,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 4
+      },
+      "meter": {
+        "requests": 4,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 4
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0032218000000000004,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 1,
+        "shell": 1
+      },
+      "files_read": [
+        "src/jinja2/loaders.py"
+      ],
+      "files_edited": [
+        "src/jinja2/loaders.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 18,
+      "patch_files": [
+        "src/jinja2/loaders.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795967691.3457854,
+          "ended": 1795967774.1514137,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 27946,
+            "cached_input": 15680,
+            "cache_write": 0,
+            "output": 1424,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 4
+          },
+          "num_turns": 4,
+          "session_id": "e70b5935dfec44158fc0f8860267f61d",
+          "nudge_reason": null,
+          "final_text_tail": "Implemented and verified: `FileSystemLoader` now accepts optional `fallback_searchpath` (str, path, or sequence), searched only after primary paths in `get_source`, and included (deduplicated, sorted) in `list_templates`. Backward compatible.",
+          "error": null,
+          "proxy_usage": {
+            "input": 27946,
+            "cached_input": 15680,
+            "cache_write": 0,
+            "output": 1424,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 4
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "f6",
+      "role": "worker",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        6
+      ],
+      "started": 1795967691.3455286,
+      "ended": 1795968052.7581346,
+      "busy_s": 361.3627784252167,
+      "usage": {
+        "input": 64821,
+        "cached_input": 45472,
+        "cache_write": 0,
+        "output": 7015,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 6
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 64821,
+        "cached_input": 45472,
+        "cache_write": 0,
+        "output": 7015,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 6
+      },
+      "meter": {
+        "requests": 6,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 6
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0085866,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 2,
+        "edit": 2,
+        "shell": 1
+      },
+      "files_read": [
+        "src/jinja2/loaders.py"
+      ],
+      "files_edited": [
+        "src/jinja2/loaders.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 97,
+      "patch_files": [
+        "src/jinja2/loaders.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795967691.3462427,
+          "ended": 1795968052.709021,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 64821,
+            "cached_input": 45472,
+            "cache_write": 0,
+            "output": 7015,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 6
+          },
+          "num_turns": 6,
+          "session_id": "23f047c34edb4490b555a3c030468bb2",
+          "nudge_reason": null,
+          "final_text_tail": "All working. Existing behavior unchanged when no transform provided.\n\nTask complete \u2014 added optional `path_transform` parameter to `FileSystemLoader`, `PackageLoader`, `DictLoader`, `FunctionLoader`, `PrefixLoader`, and `ChoiceLoader` in `src/jinja2/loaders.py`. Transformation is applied at the top level before resolution; errors still report the original template name; `TemplateNotFound` on missing transformed paths; exceptions from the transform propagate; `None`/omitted transform preserves current behavior.",
+          "error": null,
+          "proxy_usage": {
+            "input": 64821,
+            "cached_input": 45472,
+            "cache_write": 0,
+            "output": 7015,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 6
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "agent_id": "resolver_f6",
+      "role": "resolver",
+      "harness": "pi",
+      "model": "qwen3.8-27b-pi-vllm",
+      "feature_ids": [
+        6
+      ],
+      "started": 1795968054.8369725,
+      "ended": 1795968315.1670904,
+      "busy_s": 260.2808291912079,
+      "usage": {
+        "input": 71758,
+        "cached_input": 51744,
+        "cache_write": 0,
+        "output": 5101,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 6
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 71758,
+        "cached_input": 51744,
+        "cache_write": 0,
+        "output": 5101,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 6
+      },
+      "meter": {
+        "requests": 6,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 6
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.0087061,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "read": 1,
+        "edit": 1,
+        "shell": 3
+      },
+      "files_read": [
+        "src/jinja2/loaders.py"
+      ],
+      "files_edited": [
+        "src/jinja2/loaders.py"
+      ],
+      "subagent_calls": 0,
+      "patch_lines": 0,
+      "patch_files": [],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1795968054.8378944,
+          "ended": 1795968315.1187236,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 71758,
+            "cached_input": 51744,
+            "cache_write": 0,
+            "output": 5101,
+            "reasoning": 0,
+            "cost_reported": 0.0,
+            "calls": 6
+          },
+          "num_turns": 6,
+          "session_id": "62e3f6c34051479283af5369fb9fd11c",
+          "nudge_reason": null,
+          "final_text_tail": "All conflicts resolved in `src/jinja2/loaders.py`. All 841 tests pass.\n\nSummary of the merge resolution:\n- **BaseLoader**: kept the alias support (`_aliases`, `add_alias`, `remove_alias`, `_resolve_alias`) from Task 1; removed the duplicated `has_source_access` check that resulted from the bad merge.\n- **`get_source`** of every loader (FileSystem, Package, Dict, Function, Prefix, Choice) now: resolves alias first, remembers the pre-transform name as `original`, applies `path_transform` if set, and raises `TemplateNotFound(original)` so missing templates reference the original (untransformed) name while broken aliases reference the target name.\n- **FileSystemLoader**: signature now has both `fallback_searchpath` and `path_transform`; primary + fallback search order preserved with primary precedence, `list_templates` includes both without duplicates.\n- **PackageLoader**: `__init__` now calls `super().__init__()` and stores `self.path_transform` (previously the merge lost the `super().__init__()` call).\n- **DictLoader / FunctionLoader / PrefixLoader / ChoiceLoader**: combined signatures with optional `path_transform` plus `super().__init__()`.",
+          "error": null,
+          "proxy_usage": {
+            "input": 71758,
+            "cached_input": 51744,
+            "cache_write": 0,
+            "output": 5101,
+            "reasoning": 0,
+            "cost_reported": null,
+            "calls": 6
+          }
+        }
+      ],
+      "error": null
+    }
+  ],
+  "grades": {
+    "own_f10": {
+      "10": {
+        "fid": 10,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 54,
+        "tests_failed": 1,
+        "duration_s": 0.6862313747406006,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/own_f10.f10.log"
+      }
+    },
+    "own_f1": {
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 47,
+        "tests_failed": 0,
+        "duration_s": 0.6313190460205078,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/own_f1.f1.log"
+      }
+    },
+    "own_f6": {
+      "6": {
+        "fid": 6,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 49,
+        "tests_failed": 0,
+        "duration_s": 0.6328084468841553,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/own_f6.f6.log"
+      }
+    },
+    "naive": {
+      "10": {
+        "fid": 10,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 54,
+        "tests_failed": 1,
+        "duration_s": 0.6873104572296143,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/naive.f10.log"
+      },
+      "6": {
+        "fid": 6,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 40,
+        "tests_failed": 9,
+        "duration_s": 0.6281654834747314,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/naive.f6.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 47,
+        "tests_failed": 0,
+        "duration_s": 0.6343371868133545,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/naive.f1.log"
+      }
+    },
+    "union": {
+      "10": {
+        "fid": 10,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 26,
+        "tests_failed": 29,
+        "duration_s": 1.2741799354553223,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/union.f10.log"
+      },
+      "6": {
+        "fid": 6,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 26,
+        "tests_failed": 23,
+        "duration_s": 1.2035632133483887,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/union.f6.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 31,
+        "tests_failed": 16,
+        "duration_s": 1.065155267715454,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/union.f1.log"
+      }
+    },
+    "llm": {
+      "10": {
+        "fid": 10,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 55,
+        "tests_failed": 0,
+        "duration_s": 0.6468861103057861,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/llm.f10.log"
+      },
+      "6": {
+        "fid": 6,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 49,
+        "tests_failed": 0,
+        "duration_s": 0.5419313907623291,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/llm.f6.log"
+      },
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 47,
+        "tests_failed": 0,
+        "duration_s": 0.6387960910797119,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_k3_piharness_pi/S2__pi__qwen3.8-27b-pi-vllm__pallets_jinja_task_task1621_k3_f10-f1-f6__r0/grading/llm.f1.log"
+      }
+    }
+  }
+}
