@@ -1,0 +1,91 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..1053bc1 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -440,6 +440,8 @@ class InternationalizationExtension(Extension):
+             if name not in variables:
+                 variables[name] = nodes.Name(name, "load")
+ 
++        self._validate_trans_variables(variables, parser, lineno)
++
+         if not have_plural:
+             plural_expr = None
+         elif plural_expr is None:
+@@ -466,6 +468,77 @@ class InternationalizationExtension(Extension):
+         else:
+             return node
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate the names and expressions of all variables used in a
++        translation block."""
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r} in translation block: "
++                    "variable names must be valid Python identifiers.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in GETTEXT_FUNCTIONS:
++                parser.fail(
++                    f"Invalid variable name {name!r} in translation block: "
++                    "it conflicts with translation function names "
++                    f"({', '.join(GETTEXT_FUNCTIONS)}).",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate a single translation variable expression."""
++        allowed_types = (
++            nodes.Const,
++            nodes.Name,
++            nodes.Getattr,
++            nodes.Filter,
++            nodes.Test,
++        )
++        if isinstance(expr, allowed_types):
++            return
++        if isinstance(expr, nodes.Call):
++            if isinstance(expr.node, nodes.Name):
++                return
++            parser.fail(
++                f"Invalid expression {name!r} in translation block: "
++                "complex nested expressions cannot be serialized for "
++                "translation contexts.",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++            return
++        if isinstance(expr, nodes.TemplateData) or isinstance(expr, nodes.Output):
++            parser.fail(
++                f"Invalid expression {name!r} in translation block: "
++                "template data nodes are not valid template data for "
++                "translation contexts.",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++            return
++        parser.fail(
++            f"Invalid expression {name!r} in translation block: "
++            f"{type(expr).__name__} expressions cannot be serialized for "
++            "translation contexts.",
++            lineno,
++            exc=TemplateSyntaxError,
++        )
++
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 
