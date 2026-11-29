@@ -1,0 +1,61 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..0a4aa5f7 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,9 @@
+ import asyncio
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -261,6 +263,46 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        """Normalize the various `dspy.ToolCalls` formats produced by LMs.
++
++        The canonical format is a dict with a `tool_calls` key mapping to a list of dicts, each with `name` and `args`.
++        However, LMs frequently return the tool calls in alternative but semantically equivalent formats, such as:
++
++        1. A single object without the outer `tool_calls` key:
++           ``{"name": "foo", "args": {...}}``
++        2. A bare list of tool-call objects:
++           ``[{"name": "foo", "args": {...}}, {"name": "bar", "args": {...}}]``
++
++        This validator normalizes all such cases into the expected ``{"tool_calls": [...]}`` structure so they are
++        parsed correctly downstream. It returns a normalized Python structure (dict/list/string), not a `ToolCalls` instance.
++
++        For plain JSON strings, the parsed structure (dict/list) is returned. For non-JSON strings that cannot be
++        parsed, the original string is returned unchanged.
++        """
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, TypeError):
++                return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
