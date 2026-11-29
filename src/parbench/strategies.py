@@ -12,8 +12,9 @@
              (S3@oracle: gold files as the plan; S3@planonly: run the planner, execute only plans with >1 group)
              Barebones S3 variants (2026-11-29):
              S3@lead    one session, subagents available; the prompt suggests delegating independent tasks
-             S3@split   a planner assigns tasks to <= 2 branches; branches run in parallel; merged (mode `agent`)
-             S3@split2  same, but always two branches
+             S3@assisted  same, with a step-by-step playbook (plan, split, delegate in worktrees, merge, verify)
+             S3@split   a planner assigns tasks to 1..k branches; branches run in parallel; merged (mode `agent`)
+             (S2 with merge mode `agent` is the "every task on its own branch" counterpart)
   +extra     appends a prompt snippet, e.g. S2+plan_first
 """
 
@@ -547,9 +548,9 @@ def parse_groups(text: str, fids: list[int]) -> list[list[int]]:
 
 
 def run_s3_split(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
-    """S3@split / S3@split2: a planner assigns the tasks to at most two branches (split2: exactly two); each
-    branch is one agent session on its own workspace, the branches run in parallel, then they are merged
-    (the `agent` merge mode is the intended one; the other configured modes are measured too)."""
+    """S3@split: a planner assigns the tasks to 1..k branches (it chooses how many); each branch is one agent
+    session on its own workspace, the branches run in parallel, then they are merged (the `agent` merge mode
+    is the intended one; the other configured modes are measured too)."""
     order = ctx.bundle.feature_ids
     feats = {f.fid: f for f in ctx.bundle.features}
     info: dict = {"variant": spec.template, "fallback": False}
@@ -566,7 +567,7 @@ def run_s3_split(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
             except ValueError as e:
                 return f"your last message did not contain the plan JSON ({e})"
 
-        rec = run_agent(c, ctx.harness, ctx.model, prompts.s3_split(ctx.bundle.features, spec.template, repo=c.repo),
+        rec = run_agent(c, ctx.harness, ctx.model, prompts.s3_split(ctx.bundle.features, repo=c.repo),
                         opts, ctx.run_dir / "agents" / "planner", agent_id="planner", role="planner",
                         feature_ids=order, max_nudges=ctx.cfg.max_nudges + 1, base_sha=None, check_final=problem,
                         nudge_template="nudge_planner")
@@ -581,14 +582,6 @@ def run_s3_split(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
     except ValueError as e:
         info.update(fallback=True, fallback_reason=str(e))
         groups = [order]  # no usable plan: one branch with every task (= S1)
-    if spec.template == "split2" and len(groups) == 1 and len(order) > 1:
-        info["forced_split"] = True  # the planner ignored "exactly two": split in bundle order
-        groups = [order[: (len(order) + 1) // 2], order[(len(order) + 1) // 2:]]
-    if len(groups) > 2:  # at most two developers: merge the smallest groups
-        while len(groups) > 2:
-            groups.sort(key=len)
-            groups = [groups[0] + groups[1]] + groups[2:]
-        groups = [sorted(g, key=order.index) for g in sorted(groups, key=lambda g: min(order.index(f) for f in g))]
     info["groups"] = [[f"f{f}" for f in g] for g in groups]
     info["plan_s"] = time.time() - t_plan
 
@@ -640,10 +633,11 @@ def run_strategy(ctx: RunContext, spec: StrategySpec) -> StrategyResult:
         return run_single_session(ctx, spec, subagents=False, default_tmpl="multi_task")
     if spec.id == "S2":
         return run_s2(ctx, spec)
-    if spec.id == "S3" and spec.template == "lead":  # one session, subagents allowed and suggested, not required
-        return run_single_session(ctx, StrategySpec("S3", "s3_lead", spec.extras), subagents=True,
-                                  default_tmpl="s3_lead")
-    if spec.id == "S3" and spec.template in ("split", "split2"):
+    if spec.id == "S3" and spec.template in ("lead", "assisted"):  # one session with subagents; lead: suggested,
+        # assisted: a step-by-step playbook (plan, split, delegate to worktrees, merge, verify)
+        return run_single_session(ctx, StrategySpec("S3", f"s3_{spec.template}", spec.extras), subagents=True,
+                                  default_tmpl=f"s3_{spec.template}")
+    if spec.id == "S3" and spec.template == "split":
         return run_s3_split(ctx, spec)
     if spec.id == "S3":
         return run_s3(ctx, spec)
