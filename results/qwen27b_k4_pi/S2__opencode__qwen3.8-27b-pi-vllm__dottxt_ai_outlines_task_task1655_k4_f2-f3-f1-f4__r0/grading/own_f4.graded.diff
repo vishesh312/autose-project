@@ -1,0 +1,15 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..b26cf01 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -53,6 +53,10 @@ sentence = Regex(r"[A-Z].*\s*[.!?]")
+ paragraph = Regex(rf"{sentence.pattern}(?:\s+{sentence.pattern})*\n+")
+ 
+ 
++# Matches a MAC address in either colon- or hyphen-separated format,
++# e.g. "01:23:45:67:89:AB" or "CD-EF-01-23-45-67"
++mac_address = Regex(r"([0-9a-fA-F]{2}[:|-]){5}[0-9a-fA-F]{2}")
++
+ # The following regex is FRC 5322 compliant and was found at:
+ # https://emailregex.com/
+ email = Regex(

@@ -1,0 +1,29 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..195a8a5 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -48,6 +48,24 @@ char = Regex(r"\w")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
+ 
++# Hexadecimal string type with an optional "0x" prefix (at least one hex digit)
++hex_str = Regex(r"(?:0[xX])?[0-9a-fA-F]+")
++
++# UUID version 4 type (version digit "4" and variant bits [89abAB])
++uuid4 = Regex(
++    r"[0-9a-fA-F]{8}-"
++    r"[0-9a-fA-F]{4}-"
++    r"4[0-9a-fA-F]{3}-"
++    r"[89abAB][0-9a-fA-F]{3}-"
++    r"[0-9a-fA-F]{12}"
++)
++
++# IPv4 address type (each octet is a number between 0 and 255)
++_ipv4_octet = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
++ipv4 = Regex(
++    _ipv4_octet + r"\." + _ipv4_octet + r"\." + _ipv4_octet + r"\." + _ipv4_octet
++)
++
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+ paragraph = Regex(rf"{sentence.pattern}(?:\s+{sentence.pattern})*\n+")
