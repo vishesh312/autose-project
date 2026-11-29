@@ -1,0 +1,32 @@
+
+
+Both tasks target the Jinja2 repository. I reviewed `src/jinja2/loaders.py` (all loader classes: `BaseLoader`, `FileSystemLoader`, `PackageLoader`, `DictLoader`, `FunctionLoader`, `PrefixLoader`, `ChoiceLoader`, `ModuleLoader`) and `src/jinja2/__init__.py` (only re-exports existing classes — no new public symbols need registering). Both PR descriptions explicitly list `src/jinja2/loaders.py` as the only modified file, and alias/transform logic resolves inside loader `get_source`/`load` paths, so no `environment.py` or `__init__.py` changes are needed.
+
+```json
+{
+  "tasks": [
+    {"id": "f6", "files": [
+      {"path": "src/jinja2/loaders.py", "functions": [
+        "FileSystemLoader.__init__", "FileSystemLoader.get_source",
+        "PackageLoader.__init__", "PackageLoader.get_source",
+        "DictLoader.__init__", "DictLoader.get_source",
+        "FunctionLoader.__init__", "FunctionLoader.get_source",
+        "PrefixLoader.__init__", "PrefixLoader.get_source", "PrefixLoader.get_loader", "PrefixLoader.load",
+        "ChoiceLoader.__init__", "ChoiceLoader.get_source", "ChoiceLoader.load"
+      ], "confidence": "high"}
+    ]},
+    {"id": "f10", "files": [
+      {"path": "src/jinja2/loaders.py", "functions": [
+        "BaseLoader.__init__", "BaseLoader.add_alias", "BaseLoader.remove_alias", "BaseLoader.get_source",
+        "FileSystemLoader.__init__", "FileSystemLoader.get_source",
+        "PackageLoader.__init__", "PackageLoader.get_source",
+        "DictLoader.__init__", "DictLoader.get_source",
+        "FunctionLoader.__init__", "FunctionLoader.get_source",
+        "PrefixLoader.__init__", "PrefixLoader.get_source", "PrefixLoader.get_loader", "PrefixLoader.load",
+        "ChoiceLoader.__init__", "ChoiceLoader.get_source", "ChoiceLoader.load",
+        "ModuleLoader.load"
+      ], "confidence": "high"}
+    ]}
+  ]
+}
+```
