@@ -1,0 +1,142 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..3637ee2 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -1,8 +1,9 @@
+ from __future__ import annotations
+ 
+ import functools
++from collections import Counter
+ from concurrent.futures import ThreadPoolExecutor
+-from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence
++from typing import TYPE_CHECKING, AbstractSet, Callable, Collection, Literal, NoReturn, Sequence
+ 
+ import regex
+ 
+@@ -82,7 +83,13 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        validators: list[Callable[[list[int]], object]] | None = None,
++        return_positions: bool = False,
++        max_tokens: int | None = None,
++        return_repeated_pattern: bool = False,
++        chunk_size: int | None = None,
++        analyze_frequency: bool = False,
++    ):
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -121,7 +128,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +137,101 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        if chunk_size is not None:
++            chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++            return [
++                self._encode_with_features(
++                    chunk,
++                    allowed_special=allowed_special,
++                    validators=validators,
++                    return_positions=return_positions,
++                    max_tokens=max_tokens,
++                    return_repeated_pattern=return_repeated_pattern,
++                    analyze_frequency=analyze_frequency,
++                )
++                for chunk in chunks
++            ]
++        return self._encode_with_features(
++            text,
++            tokens=tokens,
++            allowed_special=allowed_special,
++            validators=validators,
++            return_positions=return_positions,
++            max_tokens=max_tokens,
++            return_repeated_pattern=return_repeated_pattern,
++            analyze_frequency=analyze_frequency,
++        )
++
++    def _encode_with_features(
++        self,
++        text: str,
++        *,
++        tokens: list[int] | None = None,
++        allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
++        validators: list[Callable[[list[int]], object]] | None = None,
++        return_positions: bool = False,
++        max_tokens: int | None = None,
++        return_repeated_pattern: bool = False,
++        analyze_frequency: bool = False,
++    ):
++        """Encodes `text` (if `tokens` not given) and applies the requested extra features.
++
++        Returns the plain list of tokens when no extras are requested, otherwise a tuple of
++        (tokens, ...extras) in the order: positions, repeated pattern, frequency.
++        """
++        if tokens is None:
++            if allowed_special == "all":
++                allowed_special = self.special_tokens_set
++            try:
++                tokens = self._core_bpe.encode(text, allowed_special)
++            except UnicodeEncodeError:
++                text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
++                tokens = self._core_bpe.encode(text, allowed_special)
++
++        if max_tokens is not None and len(tokens) > max_tokens:
++            raise ValueError(
++                f"Input would produce {len(tokens)} tokens, exceeding the maximum of {max_tokens} tokens"
++            )
++
++        if validators:
++            for validator in validators:
++                try:
++                    result = validator(tokens)
++                except ValueError:
++                    raise
++                if not result:
++                    raise ValueError(
++                        f"Token sequence validation failed: {tokens}"
++                    )
++
++        result = [tokens]
++        if return_positions:
++            result.append(self._token_positions(tokens))
++        if return_repeated_pattern:
++            pair_counts = Counter(
++                zip(tokens[:-1], tokens[1:])
++            )
++            result.append(dict(pair_counts.most_common(3)))
++        if analyze_frequency:
++            result.append(dict(Counter(tokens)))
++        if len(result) == 1:
++            return result[0]
++        return tuple(result)
++
++    def _token_positions(self, tokens: list[int]) -> list[int]:
++        """Returns the starting character position of each token in the decoded text."""
++        positions = []
++        pos = 0
++        for token in tokens:
++            positions.append(pos)
++            try:
++                decoded = self.decode_single_token_bytes(token).decode("utf-8", "replace")
++                pos += len(decoded)
++            except KeyError:
++                pass
++        return positions
+ 
+     def encode_to_numpy(
+         self,

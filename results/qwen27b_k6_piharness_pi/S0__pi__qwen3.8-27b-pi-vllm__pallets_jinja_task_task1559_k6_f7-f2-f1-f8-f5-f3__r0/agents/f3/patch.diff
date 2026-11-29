@@ -1,0 +1,215 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..9c230e2 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -363,8 +363,9 @@ class InternationalizationExtension(Extension):
+         plural_expr_assignment: t.Optional[nodes.Assign] = None
+         variables: t.Dict[str, nodes.Expr] = {}
+         trimmed = None
++        priority_expr: t.Optional[nodes.Expr] = None
+         while parser.stream.current.type != "block_end":
+-            if variables:
++            if variables or priority_expr is not None:
+                 parser.stream.expect("comma")
+ 
+             # skip colon for python compatibility
+@@ -382,7 +383,17 @@ class InternationalizationExtension(Extension):
+             # expressions
+             if parser.stream.current.type == "assign":
+                 next(parser.stream)
+-                variables[token.value] = var = parser.parse_expression()
++                if token.value == "priority":
++                    if priority_expr is not None:
++                        parser.fail(
++                            "priority parameter defined twice.",
++                            token.lineno,
++                            exc=TemplateAssertionError,
++                        )
++                    priority_expr = parser.parse_expression()
++                    continue
++                var = parser.parse_expression()
++                variables[token.value] = var
+             elif trimmed is None and token.value in ("trimmed", "notrimmed"):
+                 trimmed = token.value == "trimmed"
+                 continue
+@@ -459,6 +470,7 @@ class InternationalizationExtension(Extension):
+             plural_expr,
+             bool(referenced),
+             num_called_num and have_plural,
++            priority_expr,
+         )
+         node.set_lineno(lineno)
+         if plural_expr_assignment is not None:
+@@ -514,6 +526,7 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr],
+         vars_referenced: bool,
+         num_called_num: bool,
++        priority_expr: t.Optional[nodes.Expr] = None,
+     ) -> nodes.Output:
+         """Generates a useful node from the data provided."""
+         newstyle = self.environment.newstyle_gettext  # type: ignore
+@@ -521,11 +534,52 @@ class InternationalizationExtension(Extension):
+ 
+         # no variables referenced?  no need to escape for old style
+         # gettext invocations only if there are vars.
+-        if not vars_referenced and not newstyle:
++        if not vars_referenced and not newstyle and priority_expr is None:
+             singular = singular.replace("%%", "%")
+             if plural:
+                 plural = plural.replace("%%", "%")
+ 
++        # When a priority expression is given the priority-aware extension
++        # methods are used instead of the plain gettext globals. They take
++        # care of the variable expansion and autoescape handling themselves.
++        if priority_expr is not None:
++            if plural_expr is None:
++                node = self.call_method(
++                    "_priority_gettext",
++                    [nodes.ContextReference(), nodes.Const(singular), priority_expr],
++                )
++            else:
++                node = self.call_method(
++                    "_priority_ngettext",
++                    [
++                        nodes.ContextReference(),
++                        nodes.Const(singular),
++                        nodes.Const(plural),
++                        plural_expr,
++                        priority_expr,
++                    ],
++                )
++            if newstyle:
++                for key, value in variables.items():
++                    # num is passed as a positional argument to the
++                    # ngettext call, so it must not be repeated as a
++                    # keyword argument.
++                    if key == "num" and plural_expr is not None:
++                        continue
++                    node.kwargs.append(nodes.Keyword(key, value))
++            else:
++                node = nodes.MarkSafeIfAutoescape(node)
++                node = nodes.Mod(
++                    node,
++                    nodes.Dict(
++                        [
++                            nodes.Pair(nodes.Const(key), value)
++                            for key, value in variables.items()
++                        ]
++                    ),
++                )
++            return nodes.Output([node])
++
+         # singular only:
+         if plural_expr is None:
+             gettext = nodes.Name("gettext", "load")
+@@ -570,6 +624,110 @@ class InternationalizationExtension(Extension):
+                 )
+         return nodes.Output([node])
+ 
++    def _priority_gettext(
++        self,
++        __context: Context,
++        message: str,
++        priority: t.Any,
++        **variables: t.Any,
++    ) -> str:
++        """Translate ``message`` with automatic fallback through increasing
++        translation priority levels.  Variable substitution and autoescaping
++        are applied once a translation has been resolved.
++        """
++        start = self._resolve_priority(priority)
++        gettext = __context.resolve("gettext")
++        newstyle = self.environment.newstyle_gettext  # type: ignore
++        if newstyle:
++            # The newstyle gettext callables perform the variable expansion
++            # and autoescape handling themselves, so the variables are
++            # passed to them and no further substitution is done here.
++            fallback = message % variables  # type: ignore
++            rv: t.Any = fallback
++            for _ in range(start, 10):
++                rv = __context.call(gettext, message, **variables)
++                if rv != fallback:
++                    break
++            return rv
++        rv = message
++        for _ in range(start, 10):
++            rv = __context.call(gettext, message)
++            if rv != message:
++                break
++        if __context.eval_ctx.autoescape:
++            rv = Markup(rv)
++        if variables:
++            rv = rv % variables  # type: ignore
++        return rv
++
++    def _priority_ngettext(
++        self,
++        __context: Context,
++        singular: str,
++        plural: str,
++        num: t.Any,
++        priority: t.Any,
++        **variables: t.Any,
++    ) -> str:
++        """Plural counterpart of :meth:`_priority_gettext` that resolves
++        translations with the same automatic priority fallback behavior.
++        """
++        start = self._resolve_priority(priority)
++        ngettext = __context.resolve("ngettext")
++        try:
++            num_value = int(num)
++        except (TypeError, ValueError):
++            num_value = 1
++        newstyle = self.environment.newstyle_gettext  # type: ignore
++        if newstyle:
++            # The newstyle ngettext callables perform the variable expansion
++            # and autoescape handling themselves.
++            fallback_vars = dict(variables)
++            fallback_vars.setdefault("num", num_value)
++            fallback = (singular if num_value == 1 else plural) % fallback_vars  # type: ignore
++            rv: t.Any = fallback
++            for _ in range(start, 10):
++                rv = __context.call(
++                    ngettext, singular, plural, num_value, **fallback_vars
++                )
++                if rv != fallback:
++                    break
++            return rv
++        rv = singular if num_value == 1 else plural
++        for _ in range(start, 10):
++            rv = __context.call(ngettext, singular, plural, num_value)
++            if num_value == 1:
++                if rv != singular:
++                    break
++            elif rv != plural:
++                break
++        if __context.eval_ctx.autoescape:
++            rv = Markup(rv)
++        if variables:
++            rv = rv % variables  # type: ignore
++        return rv
++
++    @staticmethod
++    def _resolve_priority(priority: t.Any) -> int:
++        """Validate a raw priority value.  Floats and booleans are converted
++        to integers.  Invalid values (strings that do not convert, ``None``)
++        and negative numbers default to priority ``0``.
++        """
++        if isinstance(priority, bool):
++            value = int(priority)
++        elif isinstance(priority, int):
++            value = priority
++        elif isinstance(priority, float):
++            value = int(priority)
++        else:
++            try:
++                value = int(priority)
++            except (TypeError, ValueError):
++                value = 0
++        if value < 0:
++            value = 0
++        return value
++
+ 
+ class ExprStmtExtension(Extension):
+     """Adds a `do` tag to Jinja that works like the print statement just

@@ -1,0 +1,31 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..e0a437c 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -27,6 +27,7 @@ from llama_index.core.bridge.pydantic import (
+     field_serializer,
+     field_validator,
+     model_validator,
++    PrivateAttr,
+ )
+ from llama_index.core.constants import DEFAULT_CONTEXT_WINDOW, DEFAULT_NUM_OUTPUTS
+ 
+@@ -55,6 +56,8 @@ class ImageBlock(BaseModel):
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
+     detail: str | None = None
++    preserve_original: bool = False
++    _original_image: bytes | None = PrivateAttr(default=None)
+ 
+     @field_validator("url", mode="after")
+     @classmethod
+@@ -75,6 +78,9 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        if self.preserve_original:
++            self._original_image = bytes(self.image)
++
+         if not self.image_mimetype:
+             guess = filetype.guess(self.image)
+             self.image_mimetype = guess.mime if guess else None

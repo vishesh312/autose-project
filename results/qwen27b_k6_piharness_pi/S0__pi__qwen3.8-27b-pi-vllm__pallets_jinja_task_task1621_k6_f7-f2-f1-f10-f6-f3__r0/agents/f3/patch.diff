@@ -1,0 +1,41 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..e7a907c 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -21,10 +21,36 @@ if t.TYPE_CHECKING:
+     from .environment import Template
+ 
+ 
++def validate_template_path(template: str) -> None:
++    """Validate a template path for security and well-formedness.
++
++    Raises `TemplateNotFound` if the path is empty, contains null bytes,
++    is absolute, starts with a Windows drive letter, or contains ASCII
++    control characters other than tab, newline, and carriage return.
++    """
++    if template is None or template == "":
++        raise TemplateNotFound(template)
++
++    if "\x00" in template:
++        raise TemplateNotFound(template)
++
++    if template.startswith(("/", "\\")):
++        raise TemplateNotFound(template)
++
++    if len(template) >= 2 and template[0].isalpha() and template[1] == ":":
++        raise TemplateNotFound(template)
++
++    for char in template:
++        code = ord(char)
++        if code < 32 and code not in (9, 10, 13):
++            raise TemplateNotFound(template)
++
++
+ def split_template_path(template: str) -> t.List[str]:
+     """Split a path into segments and perform a sanity check.  If it detects
+     '..' in the path it will raise a `TemplateNotFound` error.
+     """
++    validate_template_path(template)
+     pieces = []
+     for piece in template.split("/"):
+         if (

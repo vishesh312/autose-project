@@ -1,0 +1,529 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..36fccbde 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,16 @@
++import ast
+ import asyncio
++import hashlib
+ import inspect
++import json
++from typing import ClassVar
++import re
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, field_validator, model_validator
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -116,6 +123,8 @@ class Tool(Type):
+         self.has_kwargs = any(param.kind == param.VAR_KEYWORD for param in sig.parameters.values())
+ 
+     def _validate_and_parse_args(self, **kwargs):
++        # Coerce common LM-emitted string values to proper Python types before validation.
++        kwargs = coerce_args(kwargs, schema=self.args)
+         # Validate the args value comply to the json schema.
+         for k, v in kwargs.items():
+             if k not in self.args:
+@@ -254,19 +263,163 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize_args(args: Any) -> Any:
++    """Recursively canonicalize tool call arguments for stable fingerprinting.
++
++    - Sorts dictionary keys (handled at serialization time via sort_keys).
++    - Converts tuples to lists.
++    - Strips leading/trailing whitespace from string values.
++    - Preserves numeric and boolean types without coercion.
++
++    Args:
++        args: The argument value to canonicalize.
++
++    Returns:
++        A canonically structured copy of the input.
++    """
++    if isinstance(args, dict):
++        return {k: _canonicalize_args(v) for k, v in args.items()}
++    if isinstance(args, (list, tuple)):
++        return [_canonicalize_args(item) for item in args]
++    if isinstance(args, str):
++        return args.strip()
++    return args
++
++
+ class ToolCalls(Type):
++    # Recognized non-execution metadata fields that may be attached to a ToolCall.
++    METADATA_FIELDS: ClassVar[tuple[str, ...]] = ("note", "comment", "annotation", "tags", "priority", "meta")
++
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        # Optional non-execution metadata fields. These are never passed to the
++        # underlying Tool and do not affect validation or fingerprinting.
++        note: str | None = None
++        comment: str | None = None
++        annotation: str | None = None
++        tags: list[str] | None = None
++        priority: str | int | None = None
++        meta: dict[str, Any] | None = None
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            canonical_args = _canonicalize_args(self.args)
++            canonical_representation = {"name": self.name, "args": canonical_args}
++            serialized = json.dumps(canonical_representation, sort_keys=True, separators=(",", ":"))
++            self.fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++            self.id = self.fingerprint[:8]
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @field_validator("tool_calls", mode="before")
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        """Normalize varied LM output formats into the expected `{"tool_calls": [...]}` structure.
++
++        Handles:
++        - The canonical dict with a `tool_calls` key (processed as-is).
++        - A single `{"name": ..., "args": ...}` object (wrapped into a `tool_calls` list).
++        - A bare list of tool-call objects (wrapped in a `tool_calls` container).
++        - JSON strings of any of the above (parsed first, then normalized).
++
++        Non-JSON strings are returned unchanged.
++        """
++        if isinstance(data, cls):
++            return data.model_dump()
++
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, ValueError):
++                return data
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++
++        return data
++
++    @classmethod
++    def _normalize_tool_calls(cls, values: Any) -> Any:
++        # Allow the tool_calls field itself to be given as a string of Python-style calls.
++        if isinstance(values, str):
++            return parse_python_calls(values)["tool_calls"]
++        return values
++
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize raw input before pydantic validation.
++
++        Accepts the standard dict/list JSON structures (e.g., `{"tool_calls": [...]}` or
++        a plain list of `{"name": ..., "args": ...}` dicts) as well as strings of
++        Python-style function calls (e.g., `search(q="nlp")`), which are normalized
++        via :func:`parse_python_calls`.
++        """
++        if isinstance(data, str):
++            return parse_python_calls(data)
++        if isinstance(data, list):
++            return {"tool_calls": data}
++        if isinstance(data, dict) and isinstance(data.get("tool_calls"), str):
++            return {**data, **parse_python_calls(data["tool_calls"])}
++        return data
++
++    @classmethod
++    def validate_input(cls, data: Any):
++        """Validate and normalize input for ToolCalls.
++
++        In addition to accepting a dict/list or a JSON-parsable string, this also
++        handles LM outputs that wrap JSON in a markdown code fence (e.g. ```json ... ```).
++        When a fenced block is found, its inner content is extracted, trimmed, and
++        attempted to be parsed as JSON. If that parsing fails, the original string is
++        left unchanged so that this behavior is non-breaking.
++        """
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            extracted = _extract_fenced_block(data)
++            if extracted is not None:
++                try:
++                    return json.loads(extracted)
++                except (json.JSONDecodeError, ValueError):
++                    # Fall back to the original string handling (non-breaking).
++                    return data
++            return data
++
++        return data
++
+     @classmethod
+-    def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
++    def _comment_to_str(cls, comments: str | list[str] | None) -> str | None:
++        if comments is None:
++            return None
++        if isinstance(comments, str):
++            return comments
++        return "\n".join(str(c) for c in comments)
++
++    @classmethod
++    def from_dict_list(
++        cls,
++        tool_calls_dicts: list[dict[str, Any]],
++        comments: str | list[str] | None = None,
++    ) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+ 
+         Args:
+-            dict_list: A list of dictionaries, where each dictionary should have 'name' and 'args' keys.
++            tool_calls_dicts: A list of dictionaries, where each dictionary should have 'name' and 'args'
++                keys. Recognized metadata fields (note, comment, annotation, tags, priority, meta) may also
++                be present and will be stored as metadata rather than execution fields.
++            comments: Optional comment string or list of comment strings to attach to each parsed call.
+ 
+         Returns:
+             A ToolCalls instance.
+@@ -281,9 +434,76 @@ class ToolCalls(Type):
+             tool_calls = ToolCalls.from_dict_list(tool_calls_dict)
+             ```
+         """
+-        tool_calls = [cls.ToolCall(**item) for item in tool_calls_dicts]
++        comment_str = cls._comment_to_str(comments)
++        tool_calls = []
++        for item in tool_calls_dicts:
++            d = dict(item)
++            if comment_str is not None:
++                d["comment"] = comment_str
++            tool_calls.append(cls.ToolCall(**d))
+         return cls(tool_calls=tool_calls)
+ 
++    @classmethod
++    def from_string(cls, s: str) -> "ToolCalls":
++        """Parse a raw string containing JSON tool calls and optional Python ``#`` comments.
++
++        Python comments (lines starting with ``#``), whether on their own lines or inline after the JSON,
++        are combined and attached to the ``comment`` field of each parsed call. Python comments take
++        precedence over any explicit ``comment`` field.
++
++        Args:
++            s: Raw string input. The non-comment content must be valid JSON representing either a single
++                tool call dict or a list of tool call dicts.
++
++        Returns:
++            A ToolCalls instance.
++        """
++        comments: list[str] = []
++        cleaned_lines: list[str] = []
++        for line in s.split("\n"):
++            in_str = False
++            escaped = False
++            cut_idx = None
++            for i, ch in enumerate(line):
++                if escaped:
++                    escaped = False
++                    continue
++                if ch == "\\" and in_str:
++                    escaped = True
++                    continue
++                if ch == '"':
++                    in_str = not in_str
++                elif ch == "#" and not in_str:
++                    cut_idx = i
++                    break
++            if cut_idx is None:
++                cleaned_lines.append(line)
++                continue
++            content = line[:cut_idx]
++            comment_text = line[cut_idx + 1:].strip()
++            if content.strip() == "":
++                # Pure comment line: drop from JSON, capture the text.
++                if comment_text:
++                    comments.append(comment_text)
++            else:
++                # Inline comment: keep the JSON portion, capture the comment text.
++                if comment_text:
++                    comments.append(comment_text)
++                cleaned_lines.append(content)
++
++        cleaned = "\n".join(cleaned_lines)
++        data = json.loads(cleaned)
++
++        comment_str = "\n".join(comments) if comments else None
++
++        if isinstance(data, dict):
++            data = dict(data)
++            if comment_str is not None:
++                data["comment"] = comment_str  # Python comments override any explicit comment.
++            data = [data]
++
++        return cls.from_dict_list(data, comments=comment_str)
++
+     @classmethod
+     def description(cls) -> str:
+         return (
+@@ -291,24 +511,240 @@ class ToolCalls(Type):
+             "Arguments must be provided in JSON format."
+         )
+ 
+-    def format(self) -> list[dict[str, Any]]:
+-        # The tool_call field is compatible with OpenAI's tool calls schema.
++    def _execution_payload(self) -> list[dict[str, Any]]:
++        # Execution-relevant fields only (metadata is excluded).
+         return [
+             {
+-                "type": "tool_calls",
+-                "tool_calls": [
+-                    {
+-                        "type": "function",
+-                        "function": {
+-                            "name": tool_call.name,
+-                            "arguments": tool_call.args,
+-                        },
+-                    }
+-                    for tool_call in self.tool_calls
+-                ],
++                "type": "function",
++                "function": {
++                    "name": tool_call.name,
++                    "arguments": tool_call.args,
++                },
+             }
++            for tool_call in self.tool_calls
+         ]
+ 
++    @classmethod
++    def _call_has_metadata(cls, tool_call: "ToolCalls.ToolCall") -> bool:
++        return any(getattr(tool_call, field) is not None for field in cls.METADATA_FIELDS)
++
++    def format(self):
++        """Return the execution payload, excluding all metadata fields.
++
++        If any call carries metadata, the payload is wrapped in a list to match the OpenAI-compatible
++        structure: ``[{"type": "tool_calls", "tool_calls": [...]}]``. Otherwise a plain
++        ``{"tool_calls": [...]}`` dict is returned.
++        """
++        payload = self._execution_payload()
++        if any(self._call_has_metadata(tc) for tc in self.tool_calls):
++            return [{"type": "tool_calls", "tool_calls": payload}]
++        return {"tool_calls": payload}
++
++    def format_with_metadata(self) -> list[dict[str, Any]]:
++        """Return the payload including metadata, for debugging/inspection.
++
++        Always wrapped in a list: ``[{"type": "tool_calls", "tool_calls": [...]}]``. Metadata fields are
++        included as siblings of ``type``/``function`` in each call item.
++        """
++        items = []
++        for tool_call in self.tool_calls:
++            item = {
++                "type": "function",
++                "function": {
++                    "name": tool_call.name,
++                    "arguments": tool_call.args,
++                },
++            }
++            for field in self.METADATA_FIELDS:
++                value = getattr(tool_call, field)
++                if value is not None:
++                    item[field] = value
++            items.append(item)
++        return [{"type": "tool_calls", "tool_calls": items}]
++
++    def __repr__(self):
++        return f"ToolCalls(tool_calls={self.tool_calls!r})"
++
++
++_FENCED_BLOCK_PATTERN = re.compile(r"```[a-zA-Z0-9_+-]*[ \t]*\n?(.*?)```", re.DOTALL)
++
++
++def _extract_fenced_block(text: str) -> str | None:
++    """Extract the content of the first markdown code fence in `text`.
++
++    Accepts an optional language tag (e.g. ```json, ```JSON, or no tag). Returns the
++    trimmed content between the first opening fence and its closing fence, or ``None``
++    if no fenced block is found.
++    """
++    if "```" not in text:
++        return None
++    match = _FENCED_BLOCK_PATTERN.search(text)
++    if not match:
++        return None
++    return match.group(1).strip()
++
++
++def _parse_python_call_value(node: ast.AST) -> Any:
++    """Recursively convert a literal-only AST node into a Python value.
++
++    Allowed nodes: `Constant` (str/int/float/bool/None), `Dict`, `List`, `Tuple`,
++    and unary +/- applied to a numeric `Constant`. Anything else raises a ValueError.
++    Tuples are converted to lists for JSON compatibility.
++    """
++    if isinstance(node, ast.Constant):
++        if node.value is None or isinstance(node.value, (str, int, float, bool)):
++            return node.value
++        raise ValueError("Only literal values (strings, numbers, bools, None) are allowed.")
++    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
++        if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, (int, float)) and not isinstance(
++            node.operand.value, bool
++        ):
++            value = node.operand.value
++            return value if isinstance(node.op, ast.UAdd) else -value
++        raise ValueError("Only unary +/- applied to numbers is allowed.")
++    if isinstance(node, ast.Dict):
++        result = {}
++        for key, value in zip(node.keys, node.values):
++            if key is None:
++                raise ValueError("Dict unpacking is not allowed; only literal keys and values are supported.")
++            result[_parse_python_call_value(key)] = _parse_python_call_value(value)
++        return result
++    if isinstance(node, (ast.List, ast.Tuple)):
++        return [_parse_python_call_value(element) for element in node.elts]
++    raise ValueError("Only literal values (strings, numbers, bools, None, dicts, lists, tuples) are allowed.")
++
++
++def parse_python_calls(text: str) -> dict:
++    """Parse one or more Python-style function calls from a string into tool calls.
++
++    This is a minimal, safe, AST-only parser: no code is ever evaluated. It accepts
++    modules consisting solely of top-level call expressions (one per line or separated
++    by `;`), with keyword-only arguments and literal-only values (strings, numbers,
++    bools, `None`, and dict/list/tuple literals, including unary +/- on numbers).
++
++    Args:
++        text: A string containing one or more Python-style calls, e.g.
++            `search(q="nlp")` or `search(q="nlp"); summarize(text="x", top_k=3)`.
++
++    Returns:
++        A dict of the form `{"tool_calls": [{"name": ..., "args": {...}}, ...]}` in
++        source order. Callee names may be simple (`foo`) or dotted (`pkg.foo`, which
++        yields the name `"foo"`).
++
++    Raises:
++        ValueError: With a short, actionable message if the text violates the grammar.
++    """
++    try:
++        tree = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Invalid Python call syntax: {e.msg}") from e
++
++    tool_calls = []
++    for stmt in tree.body:
++        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
++            raise ValueError("Only top-level function calls are supported.")
++
++        call = stmt.value
++        if isinstance(call.func, ast.Name):
++            name = call.func.id
++        elif isinstance(call.func, ast.Attribute):
++            # Allow dotted callees like `pkg.foo` -> "foo"
++            name = call.func.attr
++        else:
++            raise ValueError("Tool names must be simple names like `foo` or `pkg.foo`.")
++
++        if call.args:
++            raise ValueError("Only keyword arguments supported; found positional. Use e.g. `foo(a=1)`.")
++
++        args: dict[str, Any] = {}
++        for kw in call.keywords:
++            if kw.arg is None:
++                raise ValueError("`**kwargs` unpacking is not supported; pass explicit keyword arguments.")
++            args[kw.arg] = _parse_python_call_value(kw.value)
++
++        tool_calls.append({"name": name, "args": args})
++
++    if not tool_calls:
++        raise ValueError("No tool calls found.")
++
++    return {"tool_calls": tool_calls}
++
++
++# Unit suffixes for durations -> seconds, sizes -> bytes (decimal units: 1KB = 1000 bytes).
++_DURATION_UNITS = {"ms": 1e-3, "s": 1.0, "m": 60.0, "h": 3600.0}
++_SIZE_UNITS = {"KB": 1000, "MB": 1000**2, "GB": 1000**3}
++
++
++def coerce_args(kwargs: dict[str, Any], schema: dict[str, Any] | None) -> dict[str, Any]:
++    """Coerce string argument values to proper Python types before schema validation.
++
++    Only scalar string values are considered, and only when the target field's JSON schema
++    type is compatible. If coercion fails for any value, the original value is kept so that
++    downstream validation produces a clear error message.
++    """
++    if schema is None:
++        return kwargs
++
++    coerced = dict(kwargs)
++    for k, v in coerced.items():
++        if not isinstance(v, str):
++            continue
++        field_schema = schema.get(k)
++        if not isinstance(field_schema, dict):
++            continue
++        coerced[k] = _coerce_scalar(v, field_schema)
++    return coerced
++
++
++def _coerce_scalar(value: str, field_schema: dict) -> Any:
++    """Coerce a single string value based on its field schema. Returns original on failure."""
++    value = value.strip()
++    schema_type = field_schema.get("type")
++    schema_format = field_schema.get("format")
++
++    # Boolean coercion.
++    if schema_type == "boolean":
++        if value.lower() == "true":
++            return True
++        if value.lower() == "false":
++            return False
++        return value
++
++    # Numeric (or explicit unit format) coercion.
++    if schema_type in ("integer", "number") or schema_format in ("duration", "bytes"):
++        # Duration / size unit suffixes take precedence.
++        for units, result_type in ((_DURATION_UNITS, float), (_SIZE_UNITS, int)):
++            for suffix, factor in units.items():
++                if value.endswith(suffix):
++                    numeric_part = value[: -len(suffix)].strip()
++                    if numeric_part and _is_float_string(numeric_part):
++                        number = float(numeric_part)
++                        return number * factor if result_type is float else int(number * factor)
++        # Plain numeric coercion. Prefer int if exact; else float.
++        if value:
++            if _is_int_string(value):
++                return int(value)
++            if _is_float_string(value):
++                return float(value)
++
++    return value
++
++
++def _is_int_string(value: str) -> bool:
++    try:
++        int(value)
++        return True
++    except ValueError:
++        return False
++
++
++def _is_float_string(value: str) -> bool:
++    try:
++        float(value)
++        return True
++    except ValueError:
++        return False
++
+ 
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""

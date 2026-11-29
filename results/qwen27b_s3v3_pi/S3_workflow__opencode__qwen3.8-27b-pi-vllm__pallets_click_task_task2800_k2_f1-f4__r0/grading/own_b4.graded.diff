@@ -1,0 +1,135 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..3903140 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -6,6 +6,7 @@ import errno
+ import inspect
+ import os
+ import sys
++import threading
+ import typing as t
+ from collections import abc
+ from collections import Counter
+@@ -50,6 +51,14 @@ F = t.TypeVar("F", bound="t.Callable[..., t.Any]")
+ V = t.TypeVar("V")
+ 
+ 
++class _CleanupTimeout(Exception):
++    """Raised internally when context cleanup exceeds ``cleanup_timeout``.
++
++    This exception is used to interrupt a blocking :meth:`Context.close`
++    operation and is never propagated to the caller of :meth:`Context.close`.
++    """
++
++
+ def _complete_visible_commands(
+     ctx: Context, incomplete: str
+ ) -> cabc.Iterator[tuple[str, Command]]:
+@@ -228,6 +237,14 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: The maximum time in seconds to wait for
++        cleanup operations to complete during :meth:`close`. If the
++        cleanup operations exceed this time, they are forcibly terminated
++        and a warning is logged. If ``None``, no timeout is applied and
++        cleanup operations can run indefinitely.
++
++    .. versionadded:: 8.3
++        The ``cleanup_timeout`` parameter.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +297,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +445,24 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is not None:
++            import math
++
++            if (
++                not isinstance(cleanup_timeout, (int, float))
++                or isinstance(cleanup_timeout, bool)
++                or not math.isfinite(cleanup_timeout)
++                or cleanup_timeout <= 0
++            ):
++                raise ValueError(
++                    "cleanup_timeout must be a positive finite number "
++                    f"(got {cleanup_timeout!r})."
++                )
++
++        #: The maximum time in seconds to wait for cleanup operations
++        #: during :meth:`close`, or ``None`` for no timeout.
++        self.cleanup_timeout: float | None = cleanup_timeout
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -607,10 +643,58 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
+-        self._exit_stack.close()
++        if self.cleanup_timeout is not None:
++            self._close_with_timeout()
++        else:
++            self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++    def _close_with_timeout(self) -> None:
++        """Close the exit stack, enforcing :attr:`cleanup_timeout` where
++        possible.
++
++        On POSIX, when running on the main thread, the timeout is enforced
++        with :func:`signal.alarm`, which only supports a whole-second
++        resolution. On other platforms or when not on the main thread, the
++        close runs without a timer (the timeout is then best-effort only).
++        """
++        import math
++        import signal
++
++        timeout = self.cleanup_timeout
++        use_alarm = (
++            sys.platform != "win32"
++            and hasattr(signal, "alarm")
++            and threading.current_thread() is threading.main_thread()
++        )
++        if not use_alarm:
++            self._exit_stack.close()
++            return
++
++        # signal.alarm only supports whole seconds. Round up so that a
++        # fractional timeout still allows at least that much time.
++        seconds = math.ceil(timeout)
++        previous_handler = signal.signal(signal.SIGALRM, self._on_cleanup_timeout)
++        signal.alarm(seconds)
++        try:
++            self._exit_stack.close()
++        except _CleanupTimeout:
++            import logging
++
++            logging.getLogger(__name__).warning(
++                "Context cleanup timed out after %s seconds; some "
++                "cleanup operations may not have completed.",
++                timeout,
++            )
++        finally:
++            signal.alarm(0)
++            signal.signal(signal.SIGALRM, previous_handler)
++
++    @staticmethod
++    def _on_cleanup_timeout(signum: int, frame: t.Any) -> None:
++        raise _CleanupTimeout
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``

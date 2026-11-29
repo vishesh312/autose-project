@@ -1,0 +1,83 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..e051f7e 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import collections.abc as cabc
++import copy
+ import enum
+ import errno
+ import inspect
+@@ -465,6 +466,49 @@ class Context:
+             "auto_envvar_prefix": self.auto_envvar_prefix,
+         }
+ 
++    def save_state(self) -> dict[str, t.Any]:
++        """Capture a snapshot of the current context state.
++
++        The returned dictionary contains deep copies of the stateful
++        attributes (``params``, ``args``, ``_protected_args``,
++        ``_opt_prefixes``, ``obj``, ``_meta``, ``_parameter_source``,
++        ``default_map`` and any other instance attributes) so that later
++        mutations to nested objects do not affect the snapshot.
++
++        The snapshot can be passed to :meth:`restore_state` to revert the
++        context back to the captured state.
++
++        :return: A dictionary with the snapshot of the context state.
++
++        .. versionadded:: 8.2
++        """
++        state: dict[str, t.Any] = {}
++
++        for key, value in self.__dict__.items():
++            try:
++                state[key] = copy.deepcopy(value)
++            except Exception:
++                # Fall back to a shallow reference for attributes that
++                # cannot be deep copied (e.g. commands, exit stacks).
++                state[key] = value
++
++        return state
++
++    def restore_state(self, snapshot: dict[str, t.Any]) -> None:
++        """Restore the context state from a snapshot created with
++        :meth:`save_state`.
++
++        All attributes present in the snapshot are restored on the
++        current context, reverting any changes made after the snapshot
++        was taken.
++
++        :param snapshot: The dictionary returned by :meth:`save_state`.
++
++        .. versionadded:: 8.2
++        """
++        for key, value in snapshot.items():
++            setattr(self, key, value)
++
+     def __enter__(self) -> Context:
+         self._depth += 1
+         push_context(self)
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..4a2303a 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -272,7 +272,15 @@ class ShellComplete:
+         """
+         ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
+         obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+-        return obj.shell_complete(ctx, incomplete)
++
++        # Capture the context state before completion processing so
++        # that any mutations made by the shell_complete callback don't
++        # leak back into the resolved context.
++        snapshot = ctx.save_state()
++        try:
++            return obj.shell_complete(ctx, incomplete)
++        finally:
++            ctx.restore_state(snapshot)
+ 
+     def format_completion(self, item: CompletionItem) -> str:
+         """Format a completion item into the form recognized by the

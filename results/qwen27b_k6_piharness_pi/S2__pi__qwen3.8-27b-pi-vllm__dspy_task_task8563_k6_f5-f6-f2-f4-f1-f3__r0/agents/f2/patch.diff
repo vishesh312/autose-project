@@ -1,0 +1,142 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..fed02512 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,10 @@
++import ast
+ import asyncio
+ import inspect
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, field_validator, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -261,6 +262,32 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @field_validator("tool_calls", mode="before")
++    @classmethod
++    def _normalize_tool_calls(cls, values: Any) -> Any:
++        # Allow the tool_calls field itself to be given as a string of Python-style calls.
++        if isinstance(values, str):
++            return parse_python_calls(values)["tool_calls"]
++        return values
++
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize raw input before pydantic validation.
++
++        Accepts the standard dict/list JSON structures (e.g., `{"tool_calls": [...]}` or
++        a plain list of `{"name": ..., "args": ...}` dicts) as well as strings of
++        Python-style function calls (e.g., `search(q="nlp")`), which are normalized
++        via :func:`parse_python_calls`.
++        """
++        if isinstance(data, str):
++            return parse_python_calls(data)
++        if isinstance(data, list):
++            return {"tool_calls": data}
++        if isinstance(data, dict) and isinstance(data.get("tool_calls"), str):
++            return {**data, **parse_python_calls(data["tool_calls"])}
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -310,6 +337,92 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _parse_python_call_value(node: ast.AST) -> Any:
++    """Recursively convert a literal-only AST node into a Python value.
++
++    Allowed nodes: `Constant` (str/int/float/bool/None), `Dict`, `List`, `Tuple`,
++    and unary +/- applied to a numeric `Constant`. Anything else raises a ValueError.
++    Tuples are converted to lists for JSON compatibility.
++    """
++    if isinstance(node, ast.Constant):
++        if node.value is None or isinstance(node.value, (str, int, float, bool)):
++            return node.value
++        raise ValueError("Only literal values (strings, numbers, bools, None) are allowed.")
++    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
++        if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, (int, float)) and not isinstance(
++            node.operand.value, bool
++        ):
++            value = node.operand.value
++            return value if isinstance(node.op, ast.UAdd) else -value
++        raise ValueError("Only unary +/- applied to numbers is allowed.")
++    if isinstance(node, ast.Dict):
++        result = {}
++        for key, value in zip(node.keys, node.values):
++            if key is None:
++                raise ValueError("Dict unpacking is not allowed; only literal keys and values are supported.")
++            result[_parse_python_call_value(key)] = _parse_python_call_value(value)
++        return result
++    if isinstance(node, (ast.List, ast.Tuple)):
++        return [_parse_python_call_value(element) for element in node.elts]
++    raise ValueError("Only literal values (strings, numbers, bools, None, dicts, lists, tuples) are allowed.")
++
++
++def parse_python_calls(text: str) -> dict:
++    """Parse one or more Python-style function calls from a string into tool calls.
++
++    This is a minimal, safe, AST-only parser: no code is ever evaluated. It accepts
++    modules consisting solely of top-level call expressions (one per line or separated
++    by `;`), with keyword-only arguments and literal-only values (strings, numbers,
++    bools, `None`, and dict/list/tuple literals, including unary +/- on numbers).
++
++    Args:
++        text: A string containing one or more Python-style calls, e.g.
++            `search(q="nlp")` or `search(q="nlp"); summarize(text="x", top_k=3)`.
++
++    Returns:
++        A dict of the form `{"tool_calls": [{"name": ..., "args": {...}}, ...]}` in
++        source order. Callee names may be simple (`foo`) or dotted (`pkg.foo`, which
++        yields the name `"foo"`).
++
++    Raises:
++        ValueError: With a short, actionable message if the text violates the grammar.
++    """
++    try:
++        tree = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Invalid Python call syntax: {e.msg}") from e
++
++    tool_calls = []
++    for stmt in tree.body:
++        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
++            raise ValueError("Only top-level function calls are supported.")
++
++        call = stmt.value
++        if isinstance(call.func, ast.Name):
++            name = call.func.id
++        elif isinstance(call.func, ast.Attribute):
++            # Allow dotted callees like `pkg.foo` -> "foo"
++            name = call.func.attr
++        else:
++            raise ValueError("Tool names must be simple names like `foo` or `pkg.foo`.")
++
++        if call.args:
++            raise ValueError("Only keyword arguments supported; found positional. Use e.g. `foo(a=1)`.")
++
++        args: dict[str, Any] = {}
++        for kw in call.keywords:
++            if kw.arg is None:
++                raise ValueError("`**kwargs` unpacking is not supported; pass explicit keyword arguments.")
++            args[kw.arg] = _parse_python_call_value(kw.value)
++
++        tool_calls.append({"name": name, "args": args})
++
++    if not tool_calls:
++        raise ValueError("No tool calls found.")
++
++    return {"tool_calls": tool_calls}
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 

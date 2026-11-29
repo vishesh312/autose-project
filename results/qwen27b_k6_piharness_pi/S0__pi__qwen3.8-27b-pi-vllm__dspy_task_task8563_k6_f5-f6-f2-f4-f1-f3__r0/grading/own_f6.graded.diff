@@ -1,0 +1,47 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..6e215050 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,10 @@
+ import asyncio
+ import inspect
++import json
++import re
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -261,6 +264,31 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        """Pre-process string inputs that wrap JSON in a markdown code fence.
++
++        If `data` is a string containing a triple-backtick fenced block (e.g. ```` ```json ... ``` ````),
++        extract the inner content and attempt to parse it as JSON. On success, the parsed object is
++        passed on to normal validation. On failure, the original string is left unchanged so this
++        feature is non-breaking.
++        """
++        if isinstance(data, cls):
++            return data.model_dump()
++
++        if isinstance(data, str) and "```" in data:
++            match = re.search(r"```(?:[A-Za-z0-9_+-]*)\s*\n(.*?)\n?\s*```", data, re.DOTALL)
++            if match:
++                inner = match.group(1).strip()
++                try:
++                    return json.loads(inner)
++                except (json.JSONDecodeError, TypeError, ValueError):
++                    # Fall back to the original string handling.
++                    return data
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.

@@ -1,0 +1,24 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..189a325 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -55,6 +55,7 @@ class ImageBlock(BaseModel):
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
+     detail: str | None = None
++    preserve_original: bool = False
+ 
+     @field_validator("url", mode="after")
+     @classmethod
+@@ -72,6 +73,11 @@ class ImageBlock(BaseModel):
+         we try to guess it using the filetype library. To avoid resource-intense
+         operations, we won't load the path or the URL to guess the mimetype.
+         """
++        if self.preserve_original and self.image is not None:
++            self._original_image = bytes(self.image)
++        else:
++            self._original_image = None
++
+         if not self.image:
+             return self
+ 

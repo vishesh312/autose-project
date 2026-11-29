@@ -1,0 +1,63 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..61799a0 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -21,10 +21,32 @@ if t.TYPE_CHECKING:
+     from .environment import Template
+ 
+ 
++def validate_template_path(template: str) -> None:
++    """Validate a template path for safety and well-formedness.
++
++    Raises `TemplateNotFound` if the path is empty, contains null bytes,
++    is an absolute path (Unix or Windows), starts with a Windows drive
++    letter, or contains disallowed control characters.
++    """
++    if template is None or template == "":
++        raise TemplateNotFound(template)
++    if "\x00" in template:
++        raise TemplateNotFound(template)
++    if template.startswith("/") or template.startswith("\\"):
++        raise TemplateNotFound(template)
++    if len(template) >= 2 and template[0].isalpha() and template[1] == ":":
++        raise TemplateNotFound(template)
++    for ch in template:
++        code = ord(ch)
++        if code < 32 and code not in (9, 10, 13):
++            raise TemplateNotFound(template)
++
++
+ def split_template_path(template: str) -> t.List[str]:
+     """Split a path into segments and perform a sanity check.  If it detects
+     '..' in the path it will raise a `TemplateNotFound` error.
+     """
++    validate_template_path(template)
+     pieces = []
+     for piece in template.split("/"):
+         if (
+@@ -184,13 +206,16 @@ class FileSystemLoader(BaseLoader):
+         if not isinstance(searchpath, abc.Iterable) or isinstance(searchpath, str):
+             searchpath = [searchpath]
+ 
+-        self.searchpath = [os.fspath(p) for p in searchpath]
++        self.searchpath = [
++            os.path.expanduser(os.path.expandvars(os.fspath(p))) for p in searchpath
++        ]
+         self.encoding = encoding
+         self.followlinks = followlinks
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
++        template = os.path.normpath(template)
+         pieces = split_template_path(template)
+         for searchpath in self.searchpath:
+             filename = os.path.join(searchpath, *pieces)
+@@ -326,6 +351,7 @@ class PackageLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
++        template = os.path.normpath(template)
+         p = os.path.join(self._template_root, *split_template_path(template))
+         up_to_date: t.Optional[t.Callable[[], bool]]
+ 

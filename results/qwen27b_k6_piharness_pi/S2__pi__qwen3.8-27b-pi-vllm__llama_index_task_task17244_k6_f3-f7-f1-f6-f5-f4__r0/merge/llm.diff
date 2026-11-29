@@ -1,0 +1,129 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..cabdb60 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -27,10 +27,49 @@ from llama_index.core.bridge.pydantic import (
+     field_serializer,
+     field_validator,
+     model_validator,
++    PrivateAttr,
+ )
+ from llama_index.core.constants import DEFAULT_CONTEXT_WINDOW, DEFAULT_NUM_OUTPUTS
+ 
+ 
++def normalize_image_bytes(image_bytes: bytes) -> tuple[bytes, bytes]:
++    """Normalize image bytes so that downstream consumers get a consistent result.
++
++    Detects whether the provided bytes are already base64-encoded. If they are,
++    they are re-encoded (passing through unchanged) and a decoded copy is
++    returned for MIME type guessing. If they are raw bytes, they are
++    base64-encoded for storage and the original raw bytes are returned for MIME
++    type guessing.
++
++    Args:
++        image_bytes: raw or base64-encoded image bytes.
++
++    Returns:
++        A tuple ``(encoded_image, decoded_for_guessing)`` where ``encoded_image``
++        is the base64-encoded image bytes to store and ``decoded_for_guessing``
++        is the raw image bytes to use for MIME type detection.
++    """
++    # If the bytes decode cleanly from base64 into something that is not itself
++    # valid base64 text, we treat the input as already base64-encoded.
++    try:
++        decoded = base64.b64decode(image_bytes, validate=True)
++    except Exception:
++        # Not valid base64, so treat the input as raw image bytes.
++        return base64.b64encode(image_bytes), image_bytes
++
++    # The input looked like base64. Confirm it isn't just plain text by checking
++    # that decoding yields binary-looking data (i.e., the decoded bytes are not
++    # themselves ASCII/UTF-8 text that would also decode as base64).
++    try:
++        decoded.decode("ascii")
++        # Decoded content is plain text, so the original bytes were not
++        # actually a base64-encoded image; treat them as raw bytes.
++        return base64.b64encode(image_bytes), image_bytes
++    except Exception:
++        # Decoded content is binary, so the input was base64-encoded image data.
++        return image_bytes, decoded
++
++
+ class MessageRole(str, Enum):
+     """Message role."""
+ 
+@@ -55,6 +94,9 @@ class ImageBlock(BaseModel):
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
+     detail: str | None = None
++    encoding: str = "base64"
++    preserve_original: bool = False
++    _original_image: bytes | None = PrivateAttr(default=None)
+ 
+     @field_validator("url", mode="after")
+     @classmethod
+@@ -71,24 +113,59 @@ class ImageBlock(BaseModel):
+         In case the model was built passing image data but without a mimetype,
+         we try to guess it using the filetype library. To avoid resource-intense
+         operations, we won't load the path or the URL to guess the mimetype.
++
++        If the image is already base64 encoded, we decode it to guess the mimetype
++        and avoid double encoding.
+         """
+         if not self.image:
+             return self
+ 
+-        if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
+-            self.image_mimetype = guess.mime if guess else None
++        if self.preserve_original:
++            self._original_image = bytes(self.image)
++
++        if self.encoding == "base64":
++            encoded_image, _ = normalize_image_bytes(self.image)
++            self.image = encoded_image
+ 
+-        self.image = base64.b64encode(self.image)
++        self.get_image_mimetype()
+ 
+         return self
+ 
+-    def resolve_image(self, as_base64: bool = False) -> BytesIO:
++    def get_image_mimetype(self) -> str | None:
++        """Resolve the image MIME type lazily, caching the result.
++
++        If the MIME type is already set it is returned as-is. Otherwise it is
++        guessed using the filetype library from the raw image bytes (decoding
++        first when the stored image is base64-encoded) and cached for future
++        accesses.
++        """
++        if self.image_mimetype is not None:
++            return self.image_mimetype
++
++        if self.image is not None:
++            candidate = self.image
++            if self.encoding == "base64":
++                try:
++                    candidate = base64.b64decode(candidate, validate=True)
++                except Exception:
++                    candidate = self.image
++            guess = filetype.guess(candidate)
++            self.image_mimetype = guess.mime if guess else None
++
++        return self.image_mimetype
++
++    def resolve_image(
++        self, as_base64: bool = False, force_mimetype: str | None = None
++    ) -> BytesIO:
+         """Resolve an image such that PIL can read it.
+ 
+         Args:
+             as_base64 (bool): whether the resolved image should be returned as base64-encoded bytes
++            force_mimetype (str | None): if provided, overrides the block's image MIME type
+         """
++        if force_mimetype is not None:
++            self.image_mimetype = force_mimetype
++
+         if self.image is not None:
+             if as_base64:
+                 return BytesIO(self.image)

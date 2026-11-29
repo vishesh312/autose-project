@@ -1,0 +1,117 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..322ff81 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,13 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param validate_nesting: if this is set to `True` then strict
++                             parent-child context nesting validation is
++                             enabled. Closing a context while child
++                             contexts are still open will raise a
++                             :exc:`RuntimeError`. Child contexts created
++                             via :meth:`_make_sub_context` inherit this
++                             setting from their parent.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +287,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        validate_nesting: bool = False,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +435,20 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        #: Indicates if strict parent-child context nesting validation is
++        #: enabled. Child contexts inherit this setting from their parent.
++        self.validate_nesting: bool = validate_nesting
++
++        if parent is not None and parent.validate_nesting:
++            self.validate_nesting = True
++
++        #: The child contexts created for this context, tracked for
++        #: nesting validation.
++        self._child_contexts: list[Context] = []
++
++        if parent is not None:
++            parent._child_contexts.append(self)
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -606,7 +628,24 @@ class Context:
+         """Invoke all close callbacks registered with
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
++
++        If :attr:`validate_nesting` is enabled, raises a
++        :exc:`RuntimeError` if child contexts are still open.
+         """
++        if self.parent is not None and self in self.parent._child_contexts:
++            self.parent._child_contexts.remove(self)
++
++        if self.validate_nesting and self._child_contexts:
++            open_children = ", ".join(
++                child.command_path or "<unnamed>"
++                for child in self._child_contexts
++            )
++            raise RuntimeError(
++                f"Context '{self.command_path}' cannot be closed because "
++                f"child context(s) are still open: {open_children}. "
++                "Close child contexts before closing their parent."
++            )
++
+         self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+@@ -728,7 +767,12 @@ class Context:
+ 
+         :meta private:
+         """
+-        return type(self)(command, info_name=command.name, parent=self)
++        return type(self)(
++            command,
++            info_name=command.name,
++            parent=self,
++            validate_nesting=self.validate_nesting,
++        )
+ 
+     @t.overload
+     def invoke(
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..249c702 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -544,6 +544,7 @@ def _resolve_context(
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
++    ctx_args["validate_nesting"] = False
+     ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+     args = ctx._protected_args + ctx.args
+ 
+@@ -557,7 +558,9 @@ def _resolve_context(
+                 if cmd is None:
+                     return ctx
+ 
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
++                ctx = cmd.make_context(
++                    name, args, parent=ctx, resilient_parsing=True, validate_nesting=False
++                )
+                 args = ctx._protected_args + ctx.args
+             else:
+                 sub_ctx = ctx
+@@ -575,6 +578,7 @@ def _resolve_context(
+                         allow_extra_args=True,
+                         allow_interspersed_args=False,
+                         resilient_parsing=True,
++                        validate_nesting=False,
+                     )
+                     args = sub_ctx.args
+ 

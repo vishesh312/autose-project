@@ -1,0 +1,34 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..2084786 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -71,15 +71,27 @@ class ImageBlock(BaseModel):
+         In case the model was built passing image data but without a mimetype,
+         we try to guess it using the filetype library. To avoid resource-intense
+         operations, we won't load the path or the URL to guess the mimetype.
++
++        If the image is already base64 encoded, we decode it to guess the mimetype
++        and avoid double encoding.
+         """
+         if not self.image:
+             return self
+ 
++        # Check if the image is already base64 encoded
++        try:
++            decoded_image = base64.b64decode(self.image, validate=True)
++            already_base64 = True
++        except Exception:
++            decoded_image = self.image
++            already_base64 = False
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            guess = filetype.guess(decoded_image)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
++        if not already_base64:
++            self.image = base64.b64encode(self.image)
+ 
+         return self
+ 
