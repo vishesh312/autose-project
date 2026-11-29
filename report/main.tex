@@ -5,219 +5,277 @@
 \input{stats}
 \usepackage{booktabs}
 \usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
 \usetikzlibrary{arrows.meta,positioning}
-\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
-\setlength{\floatsep}{6pt plus 2pt minus 2pt}
-\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\definecolor{c1}{HTML}{1F77B4}\definecolor{c2}{HTML}{D62728}\definecolor{c3}{HTML}{2CA02C}
+\setlength{\textfloatsep}{5pt plus 2pt minus 2pt}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\intextsep}{5pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{2pt}
+\newcommand{\pb}{\texttt{parbench}}
+\newcommand{\RQ}[1]{\textbf{RQ#1}}
 
 \begin{document}
 
 \title{\texttt{parbench}: Measuring How Coding-Agent Harnesses Handle $k$ Concurrent, Conflicting Tasks}
-\subtitle{Team \textit{vam} --- Mid-Submission Progress Report (Phase 2)}
+\subtitle{Team \textit{vam} --- Final Report}
 
 \author{Vishesh Saraswat}
 \author{Aviral Malhotra}
 \author{Manas Mittal}
 \affiliation{\institution{IIIT Hyderabad}\country{India}}
+
 \begin{abstract}
-Parallel coding agents waste compute when tasks touch the same files: they re-explore the same context, overwrite each other and produce changes that no longer merge. No benchmark measures this beyond two tasks. We are building \texttt{parbench}, a pipeline that bundles $k$ tasks from CooperBench into one repository snapshot, runs them under different orchestration strategies and harnesses, grades every task on the final tree, and logs tokens, time and conflicts. To create more tasks on one repository snapshot with controllable overlap, we also plan to generate bundles from SWE-smith, a toolkit that synthesises bug-fix tasks, and report a first proof of concept. This report covers the architecture, the decisions made, the experiments run so far (Gemini and GPT-OSS through Antigravity, Qwen2.5-7B through OpenCode, a toy pool), the problems we hit, and the remaining work. Results are preliminary: so far we have evaluated small values of $k$ (mostly $k{=}2$) with one repeat, and we plan a sweep over several $k$ and seeds.
+Coding agents are increasingly given several tasks at once, either in one session or as parallel agents whose patches are merged. When the tasks touch the same code, effort is wasted on duplicated exploration, merge conflicts and lost work, yet existing benchmarks cover at most two tasks and report correctness only. We present \pb{}, a benchmark pipeline that re-bundles CooperBench into $k$-task bundles on one repository snapshot, runs them under five orchestration strategies (isolated, one agent, parallel + merge, plan-then-schedule, harness-native subagents) and several harnesses, grades every task with hidden tests on the final tree, and measures tokens at the model server with a metering proxy. We report \qRuns{} graded runs of Qwen3.8-27B (two variants, OpenCode and pi harnesses, $k\in\{2,3,4\}$, seven pools) plus earlier Gemini, GPT-OSS and Qwen2.5-7B runs. The harness and model variant change token cost by 2--5$\times$ at similar pass rates. Parallel agents plus merging lose work as $k$ grows (bundle success \OcPiTwoTwoBun{} at $k{=}2$, \OcPiFourTwoBun{} at $k{=}4$), while one agent doing all tasks stays close to isolated runs at $k{=}4$ (\OcPiFourOnePass{} vs.\ \OcPiFourZeroPass{} tasks) with fewer tokens. A planner cannot find conflict-free parallelism on this data, because all \cbPairs{} CooperBench task pairs share a file. Samples are small ($n{=}7$ bundles per cell, one repeat), and we report the uncertainty.
 \end{abstract}
 \maketitle
 
-\section{Problem and Motivation}
-Coding agents are now used on several tasks at once, by fanning out to subagents or by running one agent per task. When the tasks overlap, uncoordinated agents duplicate exploration, overwrite one another and produce patches that conflict at merge time. CooperBench~\cite{cooperbench} showed that two cooperating agents do worse than one agent doing both tasks, but it covers only pairs, one harness and a hand-built dataset. No benchmark lets us ask how orchestration strategy, harness and model affect \emph{correctness, cost and wasted effort} as the number of concurrent tasks $k$ grows. Our goal (Phase~1 proposal) is a benchmark and evaluation pipeline for exactly this, built on existing datasets (CooperBench now, SWE-smith next) and existing harnesses; we do not train a model or write a new agent framework.
+% ------------------------------------------------------------------------------------------------
+\section{Introduction}
+Developers now hand coding agents several tasks at once: Claude Code, Codex and Cursor fan out to subagents or worktrees, and teams run one agent per issue and merge the results. When tasks overlap, uncoordinated agents re-read the same code, write conflicting edits and produce patches that no longer merge, so tokens and time go into work that is later thrown away. CooperBench~\cite{cooperbench} showed that two cooperating agents do worse than one agent doing both tasks, but it covers only pairs, one harness and correctness. No benchmark lets a practitioner ask: \emph{for $k$ concurrent tasks on one repository, which orchestration strategy, harness and model give correct code at the lowest cost, and where is effort wasted?}
 
+Our Phase~1 goal was a benchmark and evaluation pipeline for this question, built on existing datasets and harnesses (we do not train models or write a new agent framework). We study six research questions: \RQ{1} how strategies compare at $k{=}2$; \RQ{2} how this changes as $k$ grows; \RQ{3} how much work merging loses; \RQ{4} how much the harness and model variant change cost; \RQ{5} whether a planner can find conflict-free parallelism (S3); \RQ{6} whether agents use harness-native subagents (S4).
 
-\textbf{Related work.} CooperBench~\cite{cooperbench} evaluates two agents cooperating on one task with a hand-written dataset and a single harness. NP-Bench compares uncoordinated agents with up-front planning but contains only nine hand-built scenarios. Other studies report hidden costs of parallelism, such as workers reconciling inconsistent outputs, yet existing benchmarks either force sequential work, fix the number of peers, or cannot scale past two tasks with a controllable amount of conflict. Our additions are the $k$-task bundling, several harnesses and models on the same bundles, and cost and waste measured next to correctness.
+\textbf{Contributions.} (1)~\pb{}, an open pipeline (Python, one dependency) that bundles CooperBench tasks for any $k$, runs harness adapters headless under five strategies, merges in three modes and grades with each pool's own test runner. (2)~A measurement design we found necessary to trust the numbers: server-side token metering, gold hiding, history scrubbing, web and leak audits, and a validity flag for runs hit by service failures. (3)~An evaluation with \qRuns{} graded Qwen3.8-27B runs (\qAgents{} agent sessions, \qTokTotal{}M tokens, all proxy-metered) plus earlier hosted-model runs, including the failures the evaluation exposed. Code, configurations, raw logs and the script that generates every number in this report (\texttt{report/make\_tables.py}): \url{https://github.com/vishesh312/autose-project}.
 
-\section{System and Architecture}
-\textbf{Vocabulary.} A \emph{task} is one CooperBench feature with hidden tests; a \emph{pool} is the set of tasks sharing one repository at one base commit (CooperBench calls the pool a ``task'' and our task a ``feature''); a \emph{bundle} is $k$ tasks from one pool in a fixed seeded order; a \emph{run} is bundle $\times$ strategy $\times$ harness $\times$ model $\times$ repeat. CooperBench has 30 pools, 199 tasks and 652 pairs; we use its curated \texttt{core} subset (10 pairs, 9 repositories, four languages).
+% ------------------------------------------------------------------------------------------------
+\section{Background and Related Work}
+\textbf{CooperBench}~\cite{cooperbench} provides \cbPools{} \emph{pools} (one repository at one base commit) with \cbTasks{} feature tasks, each with a gold patch and hidden tests, and \cbPairs{} task pairs. Two agents work in parallel, may message each other, and their patches are merged with \texttt{git merge}, then git's union driver, then a small LLM; two agents solved about half as many pairs as one agent doing both. \textbf{ParallACT}~\cite{parallact} compares one agent, hand-off and parallel agents on clashing pairs and finds parallel agents lose most. \textbf{NP-Bench}~\cite{npbench} shows a planner that assigns files and merge order makes nine scripted scenarios merge cleanly, but the planner is given the files. A study of built-in subagents in Codex, Claude Code and Kimi Code~\cite{subagents} reports success changes of $-11.9$ to $+2.3$ points for 1.4--3.3$\times$ the tokens. CAID~\cite{caid} gives each worker its own worktree under a manager; Merge-Bench~\cite{mergebench} finds LLMs fix fewer than 60\% of real merge conflicts; SWE-smith~\cite{swesmith} synthesises many bugs per repository snapshot. The gap: no benchmark goes beyond two tasks with the same bundles across harnesses and models, and none reports cost and wasted effort next to correctness with a validated token measurement.
 
-\textbf{Pipeline.} (1) A bundle sampler builds $k$-task bundles. For $k>2$ it extends each curated pair with more tasks from the same pool. (2) Each agent starts in a clean copy of the repository with the history after the base commit removed (CooperBench images contain the upstream future commits). (3) A strategy runs the agents. (4) If an agent ends by asking a question it is resumed with ``No human is available; use your best judgement'' (counted as a nudge). (5) We collect each agent's diff ourselves. (6) A grader applies the final tree, as one diff against the base, and runs each task's hidden tests with the pool image's own \texttt{runner.sh}; a task passes only if the runner exits 0 and at least one test passed. CooperBench's grader handles two features only, so ours handles any $k$. (7) A record per run stores correctness, tokens, wall-clock time, agent-busy time, conflicts, overlap and per-agent logs.
-
+% ------------------------------------------------------------------------------------------------
+\section{The \texttt{parbench} System}
+\textbf{Vocabulary.} A \emph{task} is one CooperBench feature with hidden tests; a \emph{pool} is the set of tasks on one repository at one base commit; a \emph{bundle} is $k$ tasks of one pool in a seeded order; a \emph{run} is bundle $\times$ strategy $\times$ harness $\times$ model $\times$ repeat. For $k{>}2$ each curated CooperBench pair is extended with $k{-}2$ tasks of the same pool, so the $k{=}3$ bundle contains the pair and the $k{=}4$ bundle contains the $k{=}3$ one.
 
 \begin{figure*}[t]
 \centering
 \begin{tikzpicture}[font=\footnotesize,
-  box/.style={draw, rounded corners=1pt, align=center, text width=2.05cm, minimum height=9mm, inner sep=2pt, fill=gray!8},
-  arr/.style={-{Stealth[length=1.8mm]}}, node distance=4.2mm]
-\node[box] (pool) {CooperBench\\pool image};
-\node[box, right=of pool] (bun) {Bundle sampler\\($k$ tasks)};
-\node[box, right=of bun] (strat) {Strategy\\S0\,/\,S1\,/\,S2\,/\,S4};
-\node[box, right=of strat] (ag) {Agents\\(harness + model)};
-\node[box, right=of ag] (merge) {Merge\\naive\,/\,union\,/\,LLM};
-\node[box, right=of merge] (grade) {Grader\\hidden tests per task};
-\node[box, right=of grade] (rec) {Run record\\tokens, time, logs};
-\foreach \a/\b in {pool/bun,bun/strat,strat/ag,ag/merge,merge/grade,grade/rec} \draw[arr] (\a)--(\b);
+  box/.style={draw, rounded corners=1pt, align=center, text width=1.95cm, minimum height=10mm, inner sep=2pt, fill=gray!8},
+  side/.style={draw, dashed, rounded corners=1pt, align=center, text width=2.1cm, inner sep=2pt, font=\scriptsize},
+  arr/.style={-{Stealth[length=1.8mm]}}, node distance=3.4mm]
+\node[box] (pool) {CooperBench pool\\(repo @ base, tasks)};
+\node[box, right=of pool] (bun) {Bundle sampler\\$k$ tasks, seeded};
+\node[box, right=of bun] (ws) {Workspaces\\clone, history scrubbed};
+\node[box, right=of ws] (strat) {Strategy\\S0 S1 S2 S3 S4};
+\node[box, right=of strat] (ag) {Harness + model\\headless, nudges};
+\node[box, right=of ag] (merge) {Diff collection,\\merge: naive/union/llm};
+\node[box, right=of merge] (grade) {Grader: pool's\\\texttt{runner.sh}, hidden tests};
+\foreach \a/\b in {pool/bun,bun/ws,ws/strat,strat/ag,ag/merge,merge/grade} \draw[arr] (\a)--(\b);
+\node[side, below=3.5mm of ws] (guard) {\texttt{hide\_gold}: Landlock / seatbelt};
+\node[side, below=3.5mm of strat] (plan) {S3 planner (read-only tools)};
+\node[side, below=3.5mm of ag] (meter) {Token meter (proxy) $\rightarrow$ vLLM};
+\node[side, below=3.5mm of merge] (audit) {audit-web, audit-leak};
+\node[side, below=3.5mm of grade] (rec) {\texttt{run.json}: pass, tokens, time, conflicts, logs};
+\draw[arr,dashed] (guard)--(ws); \draw[arr,dashed] (plan)--(strat); \draw[arr,dashed] (ag)--(meter);
+\draw[arr,dashed] (audit)--(merge); \draw[arr,dashed] (grade)--(rec);
 \end{tikzpicture}
-\caption{The \texttt{parbench} pipeline. Agents start from a clean copy of the pool image.}
+\caption{The \texttt{parbench} pipeline. Solid: the path of one run. Dashed: measurement and integrity components.}
 \label{fig:pipe}
 \end{figure*}
 
-\textbf{Strategies.} A \emph{strategy} says how the $k$ tasks of a bundle are given to agents and how their work is combined (Table~\ref{tab:strat}). S0--S2 and S4 are implemented and evaluated; S3 is planned. Prompt variants (plan first, other tasks visible) are in place.
+\textbf{Pipeline} (Figure~\ref{fig:pipe}). (1)~The sampler builds bundles. (2)~Each agent gets a fresh clone of the pool's repository at the base commit, with all later history removed (CooperBench images contain upstream future commits, which would leak the answer). (3)~A strategy (Table~\ref{tab:strat}) starts agents through a harness adapter. (4)~If an agent stops to ask a question or ends without changes, it is resumed with ``No human is available \ldots{} use your best judgement'' (a \emph{nudge}, counted). (5)~\pb{} collects each agent's diff itself, never trusting agent-written patch files, and removes agent-written test files. (6)~The grader applies the final tree and runs each task's hidden tests with the pool's own \texttt{runner.sh}; a task passes only if the runner exits 0 and at least one test passed. CooperBench's grader handles two features; ours handles any $k$ and also grades each worker's own tree, which makes merge losses visible. (7)~A \texttt{run.json} records correctness per merge mode, tokens, time, conflicts and per-agent logs. A run with a \texttt{run.json} is skipped on relaunch, so experiments resume after crashes.
+
 \begin{table}[t]
-\caption{The strategies. ``Agent'' means one harness session with one model.}
+\caption{Strategies. ``Agent'' = one harness session with one model.}
 \label{tab:strat}
 \footnotesize
-\renewcommand{\arraystretch}{1.15}
-\begin{tabular}{@{}lp{0.22\columnwidth}p{0.62\columnwidth}@{}}
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{@{}lp{0.86\columnwidth}@{}}
 \toprule
-ID & Name & What happens \\
+ID & What happens \\
 \midrule
-S0 & Isolated & Each task alone, one fresh agent per task; the $k{=}1$ reference used to measure how much is lost by running tasks together \\
-S1 & One agent & One agent receives all $k$ tasks in one prompt and does them one after another; no subagents \\
-S2 & Parallel + merge & One agent per task, all in parallel, each in its own copy of the repository; patches are then merged (plain \texttt{git merge}, git's union driver, or an LLM resolver) \\
-S3 & Plan, then schedule & \emph{Planned.} A planner predicts which files each task touches; tasks that share files run one after another, the rest in parallel \\
-S4 & Harness-native & One prompt with all $k$ tasks to a harness with its own subagents enabled; the harness decides how to split and merge the work \\
+S0 & Isolated: one fresh agent per task, one after another; the reference. \\
+S1 & One agent gets all $k$ tasks in one prompt; subagents off. \\
+S2 & One agent per task in parallel, each in its own clone; patches merged in bundle order with plain \texttt{git merge} (naive), git's union driver, or an LLM resolver agent on conflicts (llm, the primary result). \\
+S3 & Plan, then schedule: a read-only planner predicts each task's files; tasks sharing a file form a group, run one after another (a fresh agent per task on the same tree); groups run in parallel and are merged like S2; no valid plan $\rightarrow$ S1. \texttt{@oracle} uses the gold patches' files; \texttt{@planonly} executes only plans with more than one group. \\
+S4 & All tasks in one prompt, harness-native subagents on; \texttt{@encourage} asks for one subagent per task. \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\textbf{Harnesses.} Adapters exist for OpenCode, Pi, Claude Code, Codex CLI, Antigravity (\texttt{agy}) and Gemini CLI; each writes its own config, runs headless with JSON output, and a parser converts tokens to a common convention (input including cached tokens). Only OpenCode and \texttt{agy} have been checked against real output so far.
+\textbf{Harness adapters.} Each adapter writes the harness configuration, builds a headless command and parses the harness's JSON stream into a common usage record (input including cached tokens; output including reasoning). Adapters exist for OpenCode, pi, Claude Code, Codex CLI, Antigravity (\texttt{agy}) and Gemini CLI; OpenCode, pi and \texttt{agy} were checked against live output and used in experiments, the other three are UNVERIFIED. Service errors (quota, capacity, 5xx, server down) are kept apart from agent outcomes: they trigger backoff and retry and never spend a nudge, and a run that still fails is marked invalid and retried on relaunch. For \texttt{agy}, an account is selected per process through \texttt{HOME}, and a per-account quota error switches to the next account.
 
-\textbf{Sandbox.} Agents run in Docker containers built from the CooperBench pool image, so they can run the project's own tests. A host mode (temporary clone, no Docker) exists for \texttt{agy} and for OpenCode; a second no-Docker route was added using prepared host directories for use on a GPU machine.
+\textbf{Prompts.} All prompts are Markdown templates in \texttt{prompts/}, and the task text is the same in every strategy. A short preamble says that no human is available. S1 adds ``Implement all of them yourself, one after another; the final code must satisfy every task at the same time''; S4 instead says the agent ``may split the work across subagents or parallel workers if your environment supports it''; S4@encourage asks for ``one subagent per task'', then review and integration. The planner prompt implements ten rules (read-only, recall over precision, include shared glue files, JSON only).
 
-\section{Architectural Choices}
-\begin{itemize}\itemsep0pt
-\item \textbf{Build on CooperBench} (pinned submodule, commit \texttt{63b9d44}) and re-bundle it, instead of writing tasks by hand.
-\item \textbf{Strategies first}: S0, S1, S2 and S4 (Table~\ref{tab:strat}); the planner-based S3 comes later.
-\item \textbf{Docker sandbox per agent} and agents may run the repository's tests; hidden tests are never visible.
-\item \textbf{Fully autonomous agents}: no human in the loop, resumed with a fixed nudge, up to two times.
-\item \textbf{Compute}: local models for smoke tests; a GPU machine with vLLM for the main OpenCode runs; Antigravity for hosted Gemini and GPT-OSS.
-\item \textbf{Fairness}: same model for agents, resolver and planner; same step limit; one seeded task order per bundle.
-\item \textbf{Everything is logged raw} (JSON from each harness), so parsers can be fixed and runs re-scored without re-running agents.
-\end{itemize}
+\textbf{Token measurement.} Tokens are our main cost metric, so we measure them at the source. For OpenAI-compatible servers, \pb{} starts a stdlib reverse proxy per run in front of the server. It forwards traffic unchanged and records the server's own \texttt{usage} for every request, including subagent sessions, title generation and compaction calls that harness logs omit (in a probe recorded in \texttt{docs/findings.md}, OpenCode's own log under-reported S4 input by 16\%). Reports use the proxy count; if any response lacks usage, the agent falls back to the harness count and is flagged, never estimated. \texttt{agy} cannot be proxied, so we sum its per-step usage: its final \texttt{result.usage} is a running total for the whole conversation.
 
+\textbf{Isolation and integrity.} Runs use a no-Docker \emph{host-pool} mode (a prepared clone and virtualenv per pool): the GPU server has no Docker, and Docker Desktop on our Mac stopped working. Agents can run the repository's tests. \texttt{hide\_gold} (on by default) hides the dataset, the \pb{} checkout and other workspaces from the agent with Landlock on Linux and seatbelt on macOS; an opt-in mode also limits network to the model endpoint. Web tools are removed from every harness (\S\ref{sec:fail}). \texttt{parbench audit-web} and \texttt{audit-leak} scan tool-call logs for web use, reads of gold or test files, and shell network access.
+
+% ------------------------------------------------------------------------------------------------
+\section{Design Decisions and Rationale}
+Table~\ref{tab:dec} lists the decisions that most affect the results. Two rules govern all runs: \emph{measure what the harness does by default}, and \emph{measure tokens at the source}.
+
+\begin{table}[t]
+\caption{Key design decisions (full list in \texttt{docs/readiness.md}).}
+\label{tab:dec}
+\scriptsize
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}p{0.35\columnwidth}p{0.61\columnwidth}@{}}
+\toprule
+Decision & Rationale \\
+\midrule
+Re-bundle CooperBench (pinned submodule) & Real features with hidden tests and gold patches; no hand-written tasks; reproducible at one commit. \\
+No sampling or thinking parameters; output limit = context & We measure harnesses as shipped; the server applies the model card's \texttt{generation\_config}. Chosen constants could favour some setups. \\
+Disabling tools must not change the system prompt & Checked with a request log: OpenCode 1.19.5's prompt is byte-identical to its default; remaining differences are documented. \\
+Remove web tools only & An agent searched for the upstream PR; all other default tools stay. \\
+Token meter at the server & Harness logs miss child sessions and title calls; \texttt{agy} totals were cumulative. \\
+Collect diffs ourselves; drop agent tests & Agent-written patch files are unreliable; agent tests collide with hidden tests (as in CooperBench). \\
+Same model for workers, resolver and planner; same budgets & Strategy differences are not confounded by a stronger helper. \\
+Nudge instead of a human & Headless runs must not block; nudges are counted. \\
+Host pools, no Docker & No Docker on the GPU server; Landlock and seatbelt keep the gold hidden. \\
+S3 falls back to S1 on a bad plan & A failed planner must not drop the bundle from the comparison; fallbacks are reported. \\
+Wall-clock = time any agent runs (+ merge) & Same definition for all strategies; setup and grading excluded. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ------------------------------------------------------------------------------------------------
 \section{Experimental Setup}
-\textbf{Datasets.} (a) A toy pool (6 features of a small Python package, known conflict structure) to check the pipeline. (b) CooperBench \texttt{core}: five Python/Go pools so far (dspy~8563, go\_chi~27, click~2800, jinja~1559 and~1621), $k{=}2$, one repeat. \textbf{Grader check.} We validated the grader on 41 real tasks in six pools and on the six toy tasks. For each task, its hidden tests must fail on the unmodified code, pass with the reference (gold) patch, and pass with CooperBench's combined patch, which contains every task of the pool. All checks passed on arm64 images.
-\textbf{Hardware and software.} Two machines were used (Table~\ref{tab:hw}). Runs on the two machines are not mixed in any comparison.
+\textbf{Tasks.} The seven Python pools of CooperBench's curated \texttt{core} subset (jinja 1559 and 1621, click 2800, dspy 8563, tiktoken 0, llama\_\allowbreak index 17244, outlines 1655); one bundle per pool (the curated pair, extended for $k{=}3,4$), seed~0, one repeat. Grader check: every task's hidden tests fail on the base code and pass with its gold patch and with CooperBench's combined patch (41 tasks in six pools in Docker, and six pools again in host mode on the Mac).
+
+\textbf{Models and harnesses.} The main study uses Qwen3.8-27B served by vLLM on one GPU of a lab server, in two variants: the \emph{FP8 base} model with thinking on (its default), and \emph{pi-LoRA}, a LoRA adapter trained for the pi harness, applied to the FP8 base, with thinking off as its model card specifies (131K context for both). Harnesses: OpenCode (subagents only in S4, web tools denied) and pi (\texttt{pi-coding-agent} 0.84.4 with its four default tools; it has no subagents, so no S4). Budgets: 100 steps (OpenCode; pi has no step limit) and 80 minutes per agent, at most one nudge, two runs at a time against one vLLM server. The mid-term runs used \texttt{agy} with Gemini 3.8 Flash and GPT-OSS 120B on a Mac (five pools, $k{=}2$) and OpenCode with Qwen2.5-7B on vLLM.
+
 \begin{table}[t]
-\caption{Machines and software used for the reported runs.}
-\label{tab:hw}
+\caption{Experiment directories behind every number (valid runs; one run = one bundle). All Qwen runs used 7 pools except the click trials (1 pool). \texttt{+sm} = small-model prompt extra.}
+\label{tab:exps}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\input{tab_exps}
+\end{table}
+
+\textbf{Runs.} Table~\ref{tab:exps} lists all experiments. The Qwen3.8-27B grid has \qRuns{} valid runs and no invalid ones; together they ran for \qWallHours{} hours of agent wall-clock time. All their token counts come from the meter (\qProxy{} of \qRuns{} runs have \texttt{token\_source: proxy}).
+
+\textbf{Metrics and statistics.} Task pass (tasks passing on the final tree; Wilson 95\% intervals), bundle success (all $k$ tasks pass), total tokens (input including cached, plus output, summed over the seven bundles), median wall-clock per run, pairwise conflict rate, tasks lost in merging (pass on the worker's own tree, fail after the merge), planner file recall and precision, and subagent calls. With seven bundles and one repeat, a 14-task cell has a 95\% interval about 0.4 wide, so we compare strategies with paired task-level sign tests on the same bundles and do not rank small differences.
+
+% ------------------------------------------------------------------------------------------------
+\section{Results}
+\textbf{Summary.} (i)~At $k{=}2$ no strategy is reliably more correct than isolated runs; token cost differs by up to \stratTokRatio$\times$ between strategies. (ii)~As $k$ grows, parallel agents plus merging lose work in the merge, while one session keeps pace with isolated runs at lower cost. (iii)~The harness and model configuration change cost more than any strategy does. (iv)~Planning-based scheduling cannot help on CooperBench, because all task pairs share files. (v)~Agents do not use native subagents unless told to, and then gain nothing.
+
+\begin{table*}[t]
+\caption{$k{=}2$, Qwen3.8-27B, 7 bundles (14 tasks) per cell, one repeat. Tasks = tasks passing on the final tree; Bund.\ = bundles with both tasks passing; Tok = total tokens over the 7 runs (millions, proxy-metered); Wall = median minutes per run. S3 (v1) used the first planner prompt and fell back to S1 on 3 of 7 bundles in each column. pi has no subagents (no S4); its S3 planner runs are in Table~\ref{tab:s3}.}
+\label{tab:k2}
 \footnotesize
-\renewcommand{\arraystretch}{1.2}
-\begin{tabular}{@{}p{0.2\columnwidth}p{0.75\columnwidth}@{}}
-\toprule
- & \textbf{Development machine} \\
-\midrule
-Hardware & Apple M5, 10 cores, 24~GB unified memory (arm64) \\
-Software & macOS, Docker Desktop (8~GB for containers); OpenCode 2.2.4 and Antigravity 1.5 in containers or on the host; Ollama for local smoke tests (Qwen3.5-9B, 64K context) \\
-Used for & Antigravity runs (hosted Gemini 3.8 Flash and GPT-OSS 120B), pipeline validation, grading in Docker \\
-\midrule
- & \textbf{GPU server} \\
-\midrule
-Hardware & 3$\times$ NVIDIA RTX 5000 Ada (32~GB each, shared; one GPU per run), Intel Xeon Gold 5317, 48 logical CPUs, 251~GB RAM \\
-Software & Ubuntu 24.04, driver 560.35 / CUDA 12.6, vLLM 0.8.5 serving Qwen2.5-7B-Instruct (bf16, 32K context, Hermes tool parser), OpenCode 1.19.5 on the host (no Docker; prepared host pools) \\
-Used for & OpenCode runs on the \texttt{core} Python pools; a Qwen3.8-27B (INT4) trial is planned \\
-\bottomrule
-\end{tabular}
-\end{table}
+\input{tab_k2}
+\end{table*}
 
-\textbf{Models and harnesses.} \texttt{agy} with Gemini~3.8~Flash (low) and GPT-OSS~120B; OpenCode with Qwen3.5-9B (local, thinking off) on the toy pool and with Qwen2.5-7B-Instruct (vLLM; some planned runs had not finished) on the Python pools of \texttt{core}.
-\textbf{Metrics.} Task pass rate, bundle success, retention versus S0, pairwise conflict rate, overlap, tokens, wall-clock and agent-busy time, effective parallelism, nudges, and a validity flag. No dollar cost is computed for subscription models.
-
-\section{Results (Preliminary)}
-\textbf{Toy pool, OpenCode + Qwen3.5-9B (local).} All strategies pass all tasks: S0 $k{=}2$ (938\,s), S1 (536\,s), S2 (592\,s, all three merge modes), S0 $k{=}3$ (1312\,s). The bundle used had no conflicting pair, so the conflict path of the resolver was not exercised. These runs show the pipeline works end to end; they are not results.
+\textbf{\RQ{1}: strategies at $k{=}2$} (Table~\ref{tab:k2}). Every strategy solves \ktwoMin{} to \ktwoMax{} of 14 tasks in every setup, and the differences are within the noise: OpenCode with pi-LoRA passes \OcPiTwoZeroPass{} tasks isolated (95\% CI \OcPiTwoZeroCI{}) and \OcPiTwoFourPass{} with S4 (\OcPiTwoFourCI{}). Cost differs more than correctness. S1 needs \OcPiTwoOneTok{}M tokens against \OcPiTwoZeroTok{}M for S0 with OpenCode + pi-LoRA, and \OcFpTwoOneTok{}M against \OcFpTwoZeroTok{}M with the FP8 base, since one session explores the shared code once. S2 costs more than S0 and S1 in every setup (two full sessions plus the resolver) and is not faster: on one shared GPU the two parallel agents slow each other down, so its median wall time (\OcPiTwoTwoWall{} min) exceeds that of the sequential S0 (\OcPiTwoZeroWall{} min). S3@oracle is the sequential fresh-agent-per-task schedule that S3 reduces to on this data (\RQ{5}); its pass rate is within one task of S0.
 
 \begin{table}[t]
-\caption{\texttt{agy} on CooperBench \texttt{core} (5 pools, $k{=}2$, valid runs only, as of \asof; the Gemini set is complete; GPT-OSS was stopped with some runs unfinished). $n$ = valid runs (one run = one bundle); Task pass = fraction of tasks passing; Bundle = both tasks pass; wall and tokens are medians.}
+\caption{Scaling with $k$ (pi-LoRA model; 7 bundles per row, so $7k$ tasks). Columns as in Table~\ref{tab:k2}.}
+\label{tab:k}
+\footnotesize
+\input{tab_k}
+\end{table}
+
+\textbf{\RQ{2}: scaling with $k$} (Table~\ref{tab:k}). With OpenCode, S2's bundle success falls from \OcPiTwoTwoBun{} ($k{=}2$) and \OcPiThreeTwoBun{} ($k{=}3$) to \OcPiFourTwoBun{} at $k{=}4$, and its task pass from \OcPiTwoTwoPass{} to \OcPiFourTwoPass{}, while its token total more than doubles (\OcPiTwoTwoTok{}M to \OcPiFourTwoTok{}M). S1 stays close to S0 at $k{=}4$ (\OcPiFourOnePass{} vs.\ \OcPiFourZeroPass{}) with \sOneTokShareKFour\% of S0's total tokens (\sOneMedShareKFour\% of its per-bundle median) and about half its wall time. At $k{=}3$, however, S1 trails S0 in both harnesses (\OcPiThreeOnePass{} vs.\ \OcPiThreeZeroPass{} with OpenCode, \PiPiThreeOnePass{} vs.\ \PiPiThreeZeroPass{} with pi). Pooled over all six harness/model/$k$ cells (\pairTasks{} paired tasks), S1 passes \pairOneWin{} tasks that S0 fails and fails \pairOneLoss{} that S0 passes (sign test $p{=}\pairOneP$); for S2 vs.\ S0 the counts are \pairTwoWin{} and \pairTwoLoss{} ($p{=}\pairTwoP$). Running tasks together costs some correctness, but at this $n$ we cannot say which combined strategy loses less.
+
+\begin{table}[t]
+\caption{S2 merge stage (7 bundles per row). Own = tasks passing on the worker's own tree; Confl.\ = task pairs that conflict under \texttt{git merge}; naive/union/llm = tasks passing after each merge mode; Lost = own-tree passes lost by naive/union/llm; Res.\ = resolver share of S2 tokens.}
+\label{tab:merge}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\input{tab_merge}
+\end{table}
+
+\textbf{\RQ{3}: merge losses} (Table~\ref{tab:merge}). The parallel workers are as good as isolated agents (OpenCode, $k{=}4$: \kfourOwn{} tasks pass on their own trees, S0: \OcPiFourZeroPass{}); the loss happens in merging. Conflicts grow with $k$: \ktwoConf{} pairs conflict at $k{=}2$ and \kfourConf{} at $k{=}4$. Over all S2 runs, naive merging lost \lostNaive{} and union merging \lostUnion{} of \lostOwn{} own-tree passes, against \lostLlm{} for the LLM resolver. Union merging, which rescued most conflicts in CooperBench, is the worst mode here; it keeps both sides of every conflicting hunk, which for two edits of the same function plausibly yields duplicate or invalid code (we did not inspect each case). The resolver keeps almost all work up to $k{=}3$, but at $k{=}4$ it lost \kfourLostLlm{} tasks and used \kfourRes\% of all S2 tokens: merging, not implementing, becomes the main cost. The resolver is a full agent and sometimes repairs more than the conflict: with pi at $k{=}3$, \piThreeLlm{} tasks pass after the LLM merge although only \piThreeOwn{} passed on the workers' own trees. \emph{Wasted} tokens (spent by workers whose passing task was then lost) were \wasteKTwo{}M at $k{=}2$ and \wasteKFour{}M at $k{=}4$. Exploration is duplicated as expected: in \sharedReadRuns{} S2 runs at least one file was read by more than one worker, and \dupReads\% of all file reads by S2 workers were of a file another worker of the same run also read. Effective parallelism (agent-busy time / wall time) stayed between \parLo{} and \parHi{} even at $k{=}4$, because the agents share one GPU and finish at different times.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth, height=4.4cm, xmode=log, xlabel={total tokens, 7 bundles (M, log scale)}, ylabel={tasks passed (\%)},
+  ymin=55, ymax=95, xmin=1, xmax=45, xtick={1,2,5,10,20,40}, xticklabels={1,2,5,10,20,40}, log ticks with fixed point, legend pos=south east, legend style={font=\tiny, inner sep=1pt, row sep=-2pt},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize}, clip=false]
+\input{fig_tokens}
+\end{axis}
+\end{tikzpicture}
+\caption{Cost vs.\ correctness at $k{=}2$ (14 tasks per point; labels are strategies, S3o = S3@oracle). The harness and model variant move cost by several times; the strategy moves it less.}
+\label{fig:tok}
+\end{figure}
+
+\textbf{\RQ{4}: harness and model} (Figure~\ref{fig:tok}). The same pi-LoRA model in the pi harness uses \piTokLo--\piTokHi$\times$ fewer tokens than in OpenCode for S0--S2 at $k{=}2$ (\piMedLo--\piMedHi$\times$ on the per-bundle median; \piTokLoThree--\piTokHiThree$\times$ at $k{=}3$) and about half the wall time, at similar pass rates (S1: \PiPiTwoOnePass{} with pi, \OcPiTwoOnePass{} with OpenCode). An isolated pi agent's first request carries a median of \firstPromptPi{} prompt tokens against \firstPromptOc{} for OpenCode, and it makes \callsPi{} model calls against \callsOc{} (medians, S0); since every call re-sends the context, both add up. We did not separate the system prompt, the tool set and the step behaviour. In OpenCode, the FP8 base with thinking uses \fpTokLo--\fpTokHi$\times$ the tokens of pi-LoRA (\fpOutRatio$\times$ the output tokens) and \fpWallLo--\fpWallHi$\times$ the median wall time per strategy, again at similar pass rates. The two variants differ in both weights and thinking mode, so this compares configurations, not thinking alone. Across all Qwen3.8-27B runs, \qCachedShare\% of input tokens were served from vLLM's prefix cache, so uncached input is a much smaller cost than the totals suggest.
+
+\begin{table}[t]
+\caption{S3 planners on Qwen3.8-27B. Runs = planner runs (repeats included); Fallb.\ = no valid plan; 1 group = valid plans putting all tasks in one group; mean file recall and precision vs.\ gold-patch files and mean recall of task pairs that share a gold file. v1 = first planner prompt (Table~\ref{tab:k2}); exec.\ = plans that were executed (S3).}
+\label{tab:s3}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tab_s3}
+\end{table}
+
+\textbf{\RQ{5}: plan, then schedule} (Table~\ref{tab:s3}). The first planner prompt returned no plan on \sThreeVOneFbPi{} of 7 bundles for each model: the generic ``keep implementing'' nudge pushed planners that had made no edits toward implementing instead of answering. With a planner-specific nudge (v2), all \sThreePlans{} planner runs returned a valid plan with near-perfect file recall, and \sThreeOne{} of \sThreePlans{} put all tasks in one group, which turns S3 into a sequential schedule. The planners are right to do so: in CooperBench every one of the \cbPairs{} task pairs in all \cbPools{} pools shares at least one gold-patch file, and CooperBench's own report lists \cbGoldConf{} pairs (\cbGoldConfPct\%) whose gold patches conflict under \texttt{git merge}. File-level conflict-free parallelism, the premise of S3 and of NP-Bench-style planners, does not exist in this dataset. The one split plan (pi, \sThreeSplitPool) missed a shared file (recall \sThreeSplitRecall) and passed \sThreeSplitPass{} tasks, like every other strategy on that pool.
+
+\textbf{\RQ{6}: native subagents.} With the default S4 prompt, OpenCode made \sFourDefaultSub{} subagent calls in \sFourDefaultRuns{} runs (both models): when subagents are allowed but not requested, the agent works alone, and S4 behaves like S1. When the prompt asks for one subagent per task (S4@encourage), pi-LoRA delegated in \sEncPiSubRuns{} of \sEncPiN{} runs (\sEncPiSub{} calls) and the FP8 base in \sEncFpSubRuns{} of \sEncFpN{} (\sEncFpSub{} calls). Pass rates did not change (\OcPiTwoEncPass{} and \OcFpTwoEncPass{}, the same as default S4), but FP8 tokens rose from \OcFpTwoFourTok{}M to \OcFpTwoEncTok{}M and \sEncFpTO{} of its agents hit the 80-minute limit. This agrees with the subagent study~\cite{subagents}: delegation adds cost without adding correctness on these tasks.
+
+\begin{table}[t]
+\caption{Mid-term runs: \texttt{agy} on a Mac, 5 pools, $k{=}2$, valid runs only, one contaminated run excluded. Tok = tokens re-parsed from the logs (as recorded at the mid-term in parentheses). $^\dagger$S2 predates the merge and test-file fixes. Agents could not run the repository's tests.}
 \label{tab:agy}
-\small
-\input{tables}
+\footnotesize
+\input{tab_agy}
 \end{table}
 
-\textbf{Antigravity, \texttt{core}.} Table~\ref{tab:agy} shows \validruns{} valid runs. With Gemini, S1 (one agent, both tasks) passes \gemOneP{} of the tasks against \gemZeroP{} for S0 ($n{=}\gemOneN{}$ each). Because the isolated reference runs two agents, S1 uses $\gemOneT$M input tokens against $\gemZeroT$M for S0 ($\tokRatio\times$ fewer) and takes \gemOneW\,s against \gemZeroW\,s. S2 (parallel agents, then merge) passes \gemTwoP{} ($n{=}\gemTwoN{}$) at a pairwise conflict rate of \gemTwoC{} and an effective parallelism of \gemTwoPar{}; S4 (native subagents) passes \gemFourP{} ($n{=}\gemFourN{}$). The differences are not statistically meaningful with so few runs. GPT-OSS results are dominated by service failures (Section~6) and say little about the model. A single task costs about \tokLow--\tokHigh M input tokens, far above our initial estimate.
+\textbf{Earlier setups} (Table~\ref{tab:agy}). Re-parsing the mid-term \texttt{agy} logs lowers the token totals by \agyOver\% overall and by about half for GPT-OSS, whose many capacity retries had been counted repeatedly; the mid-term report's token numbers are superseded. One Gemini S2 run is excluded: \texttt{audit-leak} found that its agent searched the CooperBench directory and read its task's gold patch and hidden tests (the run had been graded 2/2). These runs predate host pools, so their agents could not run tests, and their S2 runs predate the fixes to the LLM merge and to test-file conflicts; we use them only qualitatively. Gemini Flash solved \agyGemOnePass{} tasks with S1 and \agyGemZeroPass{} with S0 for \agyGemOneTok{}M vs.\ \agyGemZeroTok{}M tokens, the same ``one session is cheaper'' pattern. Qwen2.5-7B with OpenCode passed \qSevenPass{} of \qSevenTasks{} tasks in \qSevenRuns{} runs (mostly broken code), so it cannot rank strategies; this is why we moved to the 27B model.
 
+\subsection{Barebones S3 variants with Gemini Flash (in progress)}
+% TODO(s3v3): fill in from results/s3v3_agy once branch `s3-iter` finishes; do not report numbers before that.
+Because file-level planning cannot split CooperBench bundles, a follow-up iteration (branch \texttt{s3-iter}; \texttt{agy} + Gemini 3.8 Flash; $k{=}2$ on click 2800 and jinja 1559/1621) tests variants that leave the split to the agent: \textbf{S3@lead} (one session; subagents available and suggested for independent tasks), \textbf{S3@assisted} (the same with a step-by-step playbook: plan, split, delegate in worktrees, merge, verify) and \textbf{S3@split} (a planner chooses 1 to $k$ branches; the branches run in parallel and one agent merges them), compared with S1, S4 and S2 with a new merge mode in which one agent performs the whole merge. \emph{These runs have not finished; no results are reported.}
+
+% ------------------------------------------------------------------------------------------------
+\section{Discussion}
+\textbf{For practitioners.} When tasks share code, giving one session all tasks was the cheapest option and lost little correctness up to $k{=}4$; with three or four overlapping tasks, parallel agents spend their savings, and more, on merging. S3@oracle is the ``hand-off'' schedule of ParallACT~\cite{parallact} (fresh agent per task on the same tree), and as there it did as well as one agent (Table~\ref{tab:k2}); it is a reasonable default when one session's context is a concern. The harness choice mattered more than the strategy: a lean harness with a model tuned for it used several times fewer tokens. Native subagents are not a free speed-up: agents do not use them unprompted, and asking for them added tokens and time-outs.
+
+\textbf{For benchmark builders.} (1)~Overlap must be controllable. CooperBench pools are built around one area of code, so every pair shares a file; a planner benchmark on it can only test ``detect overlap'', never ``exploit independence''. (2)~Tokens should be measured at the server: two of our three harness parsers under- or over-counted, by up to half of a setup's total (\S3, Table~\ref{tab:agy}). (3)~Contamination is real for agentic runs: an agent searched the web for the upstream fix, and another read the gold patch from the evaluation checkout; isolation and log audits are needed, not optional. (4)~Grading each worker's own tree in addition to the final tree separates ``could not implement'' from ``lost in the merge'', which is the main signal at larger $k$. (5)~One run per cell is not enough: single cells in Table~\ref{tab:pool} flip between strategies in ways we cannot attribute.
+
+\textbf{Agentic capabilities used.} Every component that needs judgement is itself an agent: workers run headless with their native tools and run the repository's tests; the merge resolver is an agent that edits conflicting files (and, as observed, repairs beyond them); the S3 planner is a read-only agent whose output is scored; S4 delegates to native subagents. \pb{} provides the autonomy scaffolding these need to run unattended: nudges instead of humans, service-error retries and account switching, time and step budgets, and per-run isolation.
+
+% ------------------------------------------------------------------------------------------------
+\section{Failure Analysis and Limitations}
+\label{sec:fail}
 \begin{table}[t]
-\caption{Task pass fraction per pool (valid runs; 1.0 = both tasks pass, -- = no valid run yet).}
+\caption{Tasks passed per pool at $k{=}2$ (of 2; one run per cell).}
 \label{tab:pool}
 \scriptsize
-\input{tables_pool}
+\setlength{\tabcolsep}{3.1pt}
+\input{tab_pool}
 \end{table}
 
-\textbf{Per-pool view.} Table~\ref{tab:pool} shows the pattern behind the averages. With Gemini, the jinja~1621 pair passes both tasks in S0 and S1, while the dspy, go\_chi and click pairs pass exactly one of two in S0 and S1: one task per pair is consistently out of reach for this setup, whatever the strategy. We have not yet inspected which task fails or why. Because the agents could not run the repository tests on the host, some failures may be unverified mistakes, not missing capability.
+\textbf{Where agents fail} (Table~\ref{tab:pool}). Failures concentrate on a few tasks. jinja 1621 and outlines 1655 are solved almost everywhere, while dspy 8563 and click 2800 pass exactly one task in nearly every run; \neverSolvedList{} was never solved by any $k{=}2$ run. Strategy-specific failures appear as single cells, such as tiktoken under S4 (0/2 with both models), or FP8 S2 on tiktoken, where neither worker's own tree passed. With one run per cell we cannot separate strategy effects from run-to-run variance there; repeats are the first thing to add.
 
-\begin{table}[t]
-\caption{OpenCode + Qwen2.5-7B-Instruct on the \texttt{core} Python pools ($k{=}2$, GPU machine; some planned runs had not finished). $n$ = number of runs. Wall and tokens are medians per run.}
-\label{tab:qwen}
-\small
-\input{tables_qwen}
-\end{table}
+\textbf{Failures of the system, and the fixes.} (1)~\emph{Web contamination}: in the first \texttt{agy} runs Gemini searched for the upstream pull request (\texttt{site:github.com/pallets/} \texttt{click/pull/2800}) and for ``cooperbench''. \texttt{search\_web} could not be denied by permissions, so we built restricted custom agents without web, browser and question tools and archived \agyWebDir{} contaminated runs; \texttt{audit-web} finds no web use in any Qwen run. (2)~\emph{Gold leak}: the \texttt{agy} agent above read its gold patch from our checkout. Host mode now hides the dataset and checkout, and \texttt{audit-leak} finds no dataset access in any Qwen run; \texttt{agy} cannot be read-guarded (nested \texttt{sandbox-exec} fails), so its runs must be audited. (3)~\emph{Token accounting}: cumulative \texttt{agy} totals and missing OpenCode child sessions (fixed by the meter). (4)~\emph{Service failures}: \agyInfraDir{} \texttt{agy} runs ended on quota or capacity errors and are kept as evidence but excluded; \qInvalid{} Qwen runs were invalid. (5)~\emph{Orchestration bugs} found in audits: the LLM merge discarded resolutions that were not staged, the nudge and resolver prompts contained a literal \texttt{\$\{repo\}}, test-only clashes counted as conflicts, and bundle order depended on the list of pools. (6)~The \emph{S3 v1 planner} was nudged into implementing (\RQ{5}). Of \qAgents{} Qwen agent sessions, \qTimeouts{} hit the time limit, and \qNudgedRuns{} runs used a nudge.
 
-\textbf{OpenCode + Qwen2.5-7B (GPU machine, Python pools).} Table~\ref{tab:qwen} shows no task passing under S0, S1 or S2 (in all three merge modes), with the default prompt or with a ``small model'' prompt. The model did attempt the tasks: only a few agent runs ended with an empty patch. According to our log analysis (in the repository's \texttt{docs/} folder), failures are mostly broken code (syntax and import errors, truncated edits), not wrong-but-valid implementations, and merging does not rescue them (merge conflict rate about 0.4). The small-model prompt removes the model's wandering (git and scratch-file commands drop to about zero) and multiplies real edits, but does not change the pass rate and increases time and tokens. S1 reaches genuine assertion failures more often than S0 or S2, a hypothesis we have not tested. This model therefore cannot rank the strategies on success, only on time, tokens and conflicts; a stronger model (Qwen3.8-27B, INT4, is planned) is needed. Some bundles appear twice in reversed task order and are extra samples, not independent bundles.
+\textbf{Threats to validity.} \emph{Internal}: one repeat and seven bundles per cell give wide intervals; two runs shared one GPU, so wall-clock times include contention; pi has no step limit while OpenCode stops at 100 steps; the FP8 and pi-LoRA variants differ in weights and thinking mode; a LoRA trained for pi is also used in OpenCode, which may favour the pi harness. \emph{Construct}: tokens include cached input, which is cheaper on most price lists (we report the cached share), and wall time on a shared GPU is not the wall time of a hosted API. \emph{External}: one dataset, seven Python pools of one curated subset, and bundles in which every task pair shares a file, so results on bundles with less overlap or larger $k$ may differ; two model families. Gold hiding on Linux used Landlock, but no result of its self-test on the GPU server is recorded. CooperBench's arm64 and amd64 images can differ, so we never mix machines within a comparison. \emph{Conclusion}: no correction for multiple comparisons; all $p$-values are descriptive.
 
-\section{Problems Faced}
-Making CooperBench usable for $k>2$ took real work: its grader and runner handle only two features, and its images leak future upstream history, so we wrote our own grader and a history scrub. Each agent harness behaved differently from its documentation, which required adapters verified against live output, and keeping results trustworthy cost us several reruns: agents found and searched for the upstream fix on the web, and service quota and capacity errors silently ended runs early. We now block web tools, retry through service errors, mark affected runs invalid, and audit the logs. The full benchmark is about 3,900 agent sessions for $k{=}2$ alone, so we evaluate curated subsets.
+% ------------------------------------------------------------------------------------------------
+\section{Engineering, Reproducibility and Demo}
+\pb{} is about 4.4K lines of Python with a single dependency. 55 unit tests (\texttt{pytest -q tests}; no models or Docker needed) cover merging, S3 planning and grouping, token accounting, service-error handling, gold hiding, retries and the wall-clock definition. Every agent's prompt, command, raw JSON stream, meter log and diff is stored next to its \texttt{run.json}, so parsers can be fixed and runs re-scored without re-running agents; this is how we corrected the \texttt{agy} tokens. All results are tracked in git (one commit per finished run on the GPU server), and every table here is regenerated by \texttt{report/make\_tables.py}. A representative run (one click bundle, S0/S1/S2) with a vLLM server on port 8002:
+{\scriptsize
+\begin{verbatim}
+git clone --recursive https://github.com/vishesh312/autose-project
+uv venv && uv pip install -e '.[dev]' && pytest -q tests
+export PARBENCH_HOST_POOLS=~/parbench_pools
+scripts/host_setup_pools.sh pallets_click_task/task2800
+python scripts/check_endpoint.py --base-url http://localhost:8002/v1 \
+    --model qwen3.8-pi
+parbench run configs/experiments/qwen27b_pi_click.yaml
+parbench report results/qwen27b_pi_click
+parbench audit-leak results/qwen27b_pi_click
+\end{verbatim}}
+\noindent \texttt{docs/runbook\_qwen\_vllm.md} covers serving the model; \texttt{parbench probe --toy} runs one agent on a toy pool with a small local model.
 
-\section{Limitations}
-We have few runs per configuration (at most five bundles, one repeat each), so confidence intervals are wide. \texttt{agy} runs on the host, so agents cannot run the repository's tests, which lowers absolute pass rates and makes them not directly comparable with containerised OpenCode runs; subagents cannot be disabled in \texttt{agy} S0--S2 apart from our custom agent. Model quotas and server capacity are outside our control. Only $k{=}2$ has been run, and only one harness has results on real pools with a model strong enough to pass tasks.
+\section{Changes Since the Mid-Term}
+At the mid-term we had results only for \texttt{agy} and for a 7B model that solved nothing. Since then we added S3 (planner, scheduler, oracle and plan-only variants, planning-quality metrics); the token meter and the \texttt{agy} token fix; the pi harness as a second harness in the results; a 27B model in two variants; $k{=}3$ and $k{=}4$; gold hiding, audits and retries of invalid runs; and the orchestration fixes above. Dropped or unfinished: more GPT-OSS runs (the model is listed as removed from Antigravity), $k{=}6$ (queued), repeats, and agent runs on SWE-smith bundles (our mid-term proof of concept found no textual conflicts at any overlap level).
 
+\section{Conclusion}
+\pb{} makes concurrent multi-task agent runs measurable: the same bundles, strategies and grader across harnesses and models, with tokens measured at the server. On CooperBench, cost depends far more on the harness and model configuration than on the strategy; one session handling all tasks is the cheapest and stays near isolated runs up to $k{=}4$; parallel agents plus merging degrade as $k$ grows and spend a large share of their tokens on merging; and planning cannot help when every task pair shares a file. Benchmarks for parallel agents need bundles with controllable overlap, which CooperBench does not provide.
 
-\section{Milestones and Changes to the Proposal}
-\textbf{Achieved so far.} An end-to-end pipeline from bundle sampling to graded, logged runs; a $k$-task grader checked on 41 real CooperBench tasks and a toy pool; four strategies (S0, S1, S2 with three merge modes, S4) and prompt variants; six harness adapters, two verified on real output; a Docker sandbox and two no-Docker routes; first measurements with three harness/model setups; a proof of concept for SWE-smith bundles; and tooling the proposal did not foresee: a web-use audit, a run-validity flag, automatic retry through quota errors, and raw-log redaction.
-
-\textbf{Changes.} (1) \emph{Models}: the course encourages local models, so the main OpenCode runs use open models served with vLLM, while hosted Gemini and GPT-OSS through Antigravity act as a stronger reference. (2) \emph{Scale}: the full benchmark is not feasible (Section~6), so we evaluate the curated \texttt{core} subset first, with $k{=}2$, and move to $k$ up to 6 afterwards. (3) \emph{Optional items}: bundling SWE-smith bugs to add an adjustable conflict-density dial remains ``if time permits''. (4) \emph{Risk}: access to hosted models (quota and capacity) turned out to be a schedule risk; we plan the final experiments around local models.
-
-\section{Planned Task Generation with SWE-smith}
-SWE-smith~\cite{swesmith} is an MIT-licensed toolkit that builds an execution environment for a repository and then synthesises task instances in it. Each instance is a bug patch that breaks previously passing tests and carries its FAIL\_TO\_PASS and PASS\_TO\_PASS test lists, a generated problem statement and the repository's shared Docker image. The authors report about 50k instances from 128 Python repositories, created by procedural code edits, LM modification or rewriting of functions, reverted pull requests, and combinations of validated bugs from the same file or module. Because all instances of one repository are patches on a single pinned commit, many tasks can be placed on one snapshot. This is what our benchmark needs and what CooperBench's 30 pools cannot provide at scale; it is also the ``adjustable conflict density'' option named in our proposal.
-
-\textbf{Plan.} (1) Take validated single-function bugs from repositories SWE-smith supports, preferring ones CooperBench also uses (jinja, click, dspy) so the two sources can be compared. (2) Index each bug's file, function and line range by parsing its patch, since instances do not store them separately. (3) Group $k$ bugs by overlap: different files, the same file in different functions, or the same function; the share of overlapping task pairs becomes the conflict-density dial. (4) Apply all $k$ patches to the clean commit, confirm that each task's failing tests still fail, and reject bundles whose patches do not apply or whose tests interfere. (5) Run every harness and strategy on the bundle and grade each task on its own FAIL\_TO\_PASS tests on the final tree with our existing grader. Step-by-step details with sources are in \texttt{docs/swesmith\_guide.md}.
-
-\begin{table}[t]
-\caption{SWE-smith proof of concept (oauthlib, $k{=}4$). Same fn: share of task pairs in one function; Near: pairs within 3 lines; Conflict: share of task pairs whose fixes conflict under \texttt{git merge}; Restored: bundles whose merged fixes restore the clean code.}
-\label{tab:swesmith}
-\scriptsize
-\input{tables_swesmith}
-\end{table}
-
-\textbf{Proof of concept.} We ran steps (1)--(4) on the oauthlib instances of the SWE-smith dataset (one repository, one pinned commit): 558 of the fetched instances apply to the repository mirror, and 308 of them touch exactly one file and one function in git's minimal diff. We built 4-task bundles at five overlap levels (10--12 each), applied all four bug patches to the clean commit, and, for every task, built the patch that undoes only that bug, which is what a correct agent fix amounts to. Table~\ref{tab:swesmith} shows that the dial controls overlap exactly (the share of task pairs in the same function rises from 0 to 1.00), that every bundle is valid (its patches apply together), and that merging all per-task fixes restores the original code in every case. It also shows a negative result: \textbf{no textual merge conflict arose at any level}, including ten bundles with two bugs on touching lines. The dial therefore does not yet give conflicting tasks. SWE-smith bugs rarely change the same lines, and two bugs on the same line cannot be placed in one snapshot, so we expect conflicts to come mostly from semantic interaction between agents' fixes. Testing that needs agent runs with SWE-smith's test environments, which we have not done, and we have not yet explained why the touching pairs merged cleanly. The script is \texttt{scripts/swesmith\_poc.py}.
-
-\textbf{Open questions.} SWE-smith's failing tests are visible to the agent, so we must decide whether to hide them at solve time; its combine step works only at file or module level, so same-function bundles need independently generated bugs; and we have not yet verified that its pinned commits match our pools, or that bundled bugs keep their individual test sets.
-
-\section{Remaining Work (to 30 November)}
-\begin{itemize}\itemsep0pt
-\item Finish the remaining GPT-OSS runs and the heavy \texttt{core} pools (outlines, typst, tiktoken, llama\_index, react-hook-form), and add repeats ($\ge$3) with confidence intervals; the Gemini set is complete for the five pools run so far.
-\item The main OpenCode experiments on the GPU machine with a stronger open model (Qwen3.8-27B, INT4, then a 35B-class model), since Qwen2.5-7B passes nothing.
-\item $k=3,4,6$ bundles and an analysis by conflict density, using CooperBench's gold conflict report now and SWE-smith bundles with a controlled overlap next.
-\item Validate the Pi, Claude Code and Codex adapters on real output; cache S0 results across bundles.
-\item Our own contribution: a predict-then-schedule strategy (S3) that predicts each task's files, runs conflicting tasks one after another and the rest in parallel, evaluated with file-prediction recall and the cost saved.
-\item Run agents on SWE-smith bundles with their test environments to see whether semantic conflicts appear where textual ones do not, and complete the GPT-OSS runs.\item Report cost and resource use (tokens, GPU-hours) as in the proposal, and the final ACM-format report.
-\end{itemize}
-
-\section{Use of AI Tools}
-\textbf{Tools.} Most of the pipeline code, prompts, documentation and the first draft of this report were written with Claude Code (Claude Opus~5.5 and Sonnet~5.5), including research subagents that read the CooperBench repository and the agent CLIs. AI agents are also the \emph{subjects} of the experiments (Gemini, GPT-OSS, Qwen through OpenCode and \texttt{agy}); their outputs are data, not part of our code.
-
-\textbf{The decisions are ours.} The AI proposed options and implemented them; we made the decisions on models, harnesses, strategies, tasks (the \texttt{core} subset, $k{=}2$ first), compute, the sandbox design, and the removal of web tools to prevent contamination.
-
-\textbf{Verification.} Outputs were checked by running the grader on gold patches (41 real tasks and 6 toy tasks), dry-running every experiment plan, probing each harness against the real tool, scanning logs for secrets and web use, and correcting the AI's first attempts where they were wrong (documented in \texttt{docs/findings.md}). In addition, we read and checked the key files in Table~\ref{tab:files}. The prompts, a summary of the AI's outputs and the checklist are in \texttt{docs/ai\_usage\_log.md}.
-
-\begin{table}[t]
-\caption{Key files we reviewed (all under \texttt{src/parbench/} unless noted).}
-\label{tab:files}
-\footnotesize
-\renewcommand{\arraystretch}{1.15}
-\begin{tabular}{@{}p{0.43\columnwidth}p{0.5\columnwidth}@{}}
-\toprule
-File & What was checked \\
-\midrule
-\texttt{grader.py} & pass criterion, agent tests removed, clean reset \\
-\texttt{strategies.py}, \texttt{merge.py} & S0/S1/S2/S4 logic; merge modes, conflict rate \\
-\texttt{agent\_runner.py}, \texttt{runner.py} & nudges, retries, token and metric computation, validity flag \\
-\texttt{sandbox.py}, \texttt{dataset.py} & history scrub, host mode, bundling, subsets \\
-\texttt{harnesses/cli\_agents.py} & per-harness commands and token conventions \\
-\texttt{prompts/*.md}, \texttt{configs/agy\_agents/} & exact agent prompts; disabled tools \\
-\texttt{configs/experiments/*.yaml}, \texttt{models.yaml} & settings behind every reported number \\
-\texttt{docs/findings.md}, \texttt{results/*/run.json} & claims and table values against raw logs \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\section*{Repository}
-\url{https://github.com/vishesh312/autose-project}
+\textbf{Use of AI tools.} Most pipeline code, the documentation and drafts of this report were written with Claude Code; the team made the design decisions and checked the outputs; prompts and checks are logged in \texttt{docs/ai\_usage\_log.md}. The agents under test are experimental subjects, not part of the system.
 
 \begin{thebibliography}{9}
-\bibitem{cooperbench} CooperBench: benchmarking coding-agent cooperation. arXiv:2601.13295, 2026 (code: github.com/cooperbench/CooperBench).
-\bibitem{swesmith} J.~Yang et al. SWE-smith: Scaling data for software engineering agents. arXiv:2504.21798, 2025 (NeurIPS 2025 Datasets and Benchmarks; code: github.com/SWE-bench/SWE-smith).
+\bibitem{cooperbench} CooperBench: benchmarking coding-agent cooperation. arXiv:2601.13295, 2026.
+\bibitem{parallact} ParallACT. arXiv:2611.00314, 2026.
+\bibitem{npbench} NP-Bench. arXiv:2610.07261, 2026.
+\bibitem{subagents} Built-in subagents in coding-agent harnesses. arXiv:2610.10263, 2026.
+\bibitem{caid} CAID. arXiv:2603.21489, 2026.
+\bibitem{mergebench} Merge-Bench. arXiv:2605.25890, 2026.
+\bibitem{swesmith} J.~Yang et al. SWE-smith: Scaling data for software engineering agents. arXiv:2504.21798, 2025.
 \end{thebibliography}
-
 \end{document}

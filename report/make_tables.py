@@ -1,123 +1,537 @@
-"""Build report/tables.tex from results/core_agy (valid runs only). Re-run before compiling the report."""
-import collections, glob, json, statistics
+"""Build every table and every number quoted in report/main.tex from results/ (read-only).
+
+    .venv/bin/python report/make_tables.py        # writes report/tab_*.tex and report/stats.tex
+
+Nothing in the report is typed by hand: prose numbers are LaTeX macros defined in stats.tex.
+Conventions
+  * One run = one bundle x strategy x harness x model x repeat; only valid runs (no quota/capacity failure).
+  * Task pass is counted on the final tree with the run's primary merge mode (S2/S3: llm resolver).
+  * Tokens = input (cached included) + output, from the token meter (token_source=proxy) for vLLM models.
+    agy tokens are re-parsed from the raw logs with scripts/recheck_tokens.py (the stored numbers double
+    counted resumed attempts, docs/metrics_tokens.md).
+  * Runs flagged by `parbench audit-leak` (agent read the dataset/gold patch) are excluded and counted.
+"""
+from __future__ import annotations
+
+import collections
+import datetime
+import glob
+import importlib.util
+import itertools
+import json
+import math
+import statistics as st
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = {"gemini-flash-agy": "Gemini 3.8 Flash", "gpt-oss-120b-agy": "GPT-OSS 120B"}
-rows = collections.defaultdict(list)
-invalid = 0
-for f in glob.glob(str(ROOT / "results/core_agy/*/run.json")):
-    d = json.load(open(f))
-    if not d.get("valid", True):
-        invalid += 1
-        continue
-    r, c = d["run"], d["correctness"]
-    p = c["by_final"][c["primary"]]
-    m = d.get("merge") or {}
-    rows[(r["model"], r["strategy"])].append(dict(
-        pass_rate=p["task_pass_rate"], bundle=1.0 if p["bundle_success"] else 0.0,
-        wall=d["time"]["wall_clock_s"], tok=d["cost"]["usage"]["input"], conflict=m.get("conflict_rate")))
+RES = ROOT / "results"
+OUT = ROOT / "report"
+sys.path.insert(0, str(ROOT / "src"))
 
-lines = [r"\begin{tabular}{@{}llrcccc@{}}", r"\toprule",
-         r"Model & Strat. & $n$ & Task pass & Bundle & Wall (s) & In-tokens (M) \\", r"\midrule"]
-for model in ("gemini-flash-agy", "gpt-oss-120b-agy"):
-    for s in ("S0", "S1", "S2", "S4"):
-        v = rows.get((model, s))
-        if not v:
-            continue
-        conf = [x["conflict"] for x in v if x["conflict"] is not None]
-        lines.append(f"{NAME[model]} & {s} & {len(v)} & {statistics.mean(x['pass_rate'] for x in v):.2f} & "
-                     f"{statistics.mean(x['bundle'] for x in v):.2f} & {statistics.median(x['wall'] for x in v):.0f} & "
-                     f"{statistics.median(x['tok'] for x in v)/1e6:.1f} \\\\")
-    lines.append(r"\midrule" if model == "gemini-flash-agy" else "")
-lines = [l for l in lines if l != ""]
-if lines[-1] == r"\midrule":
-    lines.pop()
-lines += [r"\bottomrule", r"\end{tabular}"]
-(ROOT / "report/tables.tex").write_text("\n".join(lines) + "\n")
-total = sum(len(v) for v in rows.values())
-(ROOT / "report/stats.tex").write_text(f"\\newcommand{{\\validruns}}{{{total}}}\n\\newcommand{{\\invalidruns}}{{{invalid}}}\n")
-print("valid", total, "invalid", invalid)
+# Runs excluded from all aggregates, with the reason (found by `parbench audit-leak results/core_agy`).
+EXCLUDE = {
+    "core_agy/S2__agy__gemini-flash-agy__go_chi_task_task27_k2_f3-f4__r0":
+        "agent read feature.patch and tests.patch of its task from the CooperBench checkout",
+}
+
+POOLS = {"pallets_jinja_task/task1559": "jinja 1559", "pallets_jinja_task/task1621": "jinja 1621",
+         "pallets_click_task/task2800": "click 2800", "dspy_task/task8563": "dspy 8563",
+         "openai_tiktoken_task/task0": "tiktoken 0", "llama_index_task/task17244": "llama\\_index 17244",
+         "dottxt_ai_outlines_task/task1655": "outlines 1655", "go_chi_task/task27": "go\\_chi 27"}
+
+mac: list[str] = []
 
 
-# ---- per-pool table (task pass fraction per run; "-" = no valid run yet)
-POOL = {"task8563": "dspy 8563", "task27": "go\\_chi 27", "task2800": "click 2800", "task1559": "jinja 1559", "task1621": "jinja 1621"}
-per = collections.defaultdict(dict)
-for f in glob.glob(str(ROOT / "results/core_agy/*/run.json")):
-    d = json.load(open(f))
-    if not d.get("valid", True):
-        continue
-    r, c = d["run"], d["correctness"]
-    per[(r["model"], r["strategy"])][r["pool"].split("/")[1]] = c["by_final"][c["primary"]]["task_pass_rate"]
-cols = [(m, s) for m in ("gemini-flash-agy", "gpt-oss-120b-agy") for s in ("S0", "S1", "S2", "S4")]
-out = [r"\begin{tabular}{@{}l" + "c" * 4 + "c" * 4 + r"@{}}", r"\toprule",
-       r" & \multicolumn{4}{c}{Gemini 3.8 Flash} & \multicolumn{4}{c}{GPT-OSS 120B} \\",
-       r"\cmidrule(lr){2-5}\cmidrule(lr){6-9}", r"Pool & S0 & S1 & S2 & S4 & S0 & S1 & S2 & S4 \\", r"\midrule"]
-for key, label in POOL.items():
-    cells = []
-    for col in cols:
-        v = per[col].get(key)
-        cells.append("--" if v is None else f"{v:.1f}")
-    out.append(label + " & " + " & ".join(cells) + r" \\")
-out += [r"\bottomrule", r"\end{tabular}"]
-(ROOT / "report/tables_pool.tex").write_text("\n".join(out) + "\n")
+def macro(name: str, val) -> None:
+    mac.append(f"\\newcommand{{\\{name}}}{{{val}}}")
 
 
-# ---- macros for the numbers quoted in the text (so prose and tables cannot drift apart)
-import datetime
-NAMES = {"S0": "Zero", "S1": "One", "S2": "Two", "S4": "Four"}
-mac = [f"\\newcommand{{\\asof}}{{{datetime.datetime.now().strftime('%-d %b, %H:%M')} IST}}"]
-par = {}
-for f in glob.glob(str(ROOT / "results/core_agy/*/run.json")):
-    d = json.load(open(f))
-    if d.get("valid", True) and d["run"]["model"] == "gemini-flash-agy":
-        par.setdefault(d["run"]["strategy"], []).append((d["time"]["effective_parallelism"], (d.get("merge") or {}).get("conflict_rate")))
-for st, nm in NAMES.items():
-    v = rows.get(("gemini-flash-agy", st), [])
-    if not v:
-        mac += [f"\\newcommand{{\\gem{nm}{k}}}{{--}}" for k in ("N", "P", "W", "T", "Par", "C")]
-        continue
-    pars = [p for p, _ in par.get(st, [])]
-    confs = [c for _, c in par.get(st, []) if c is not None]
-    mac += [f"\\newcommand{{\\gem{nm}N}}{{{len(v)}}}",
-            f"\\newcommand{{\\gem{nm}P}}{{{statistics.mean(x['pass_rate'] for x in v):.2f}}}",
-            f"\\newcommand{{\\gem{nm}W}}{{{statistics.median(x['wall'] for x in v):.0f}}}",
-            f"\\newcommand{{\\gem{nm}T}}{{{statistics.median(x['tok'] for x in v)/1e6:.1f}}}",
-            f"\\newcommand{{\\gem{nm}Par}}{{{statistics.mean(pars):.2f}}}" if pars else f"\\newcommand{{\\gem{nm}Par}}{{--}}",
-            f"\\newcommand{{\\gem{nm}C}}{{{statistics.mean(confs):.2f}}}" if confs else f"\\newcommand{{\\gem{nm}C}}{{--}}"]
-g0 = rows.get(("gemini-flash-agy", "S0")); g1 = rows.get(("gemini-flash-agy", "S1"))
-if g0 and g1:
-    t0, t1 = statistics.median(x["tok"] for x in g0), statistics.median(x["tok"] for x in g1)
-    mac += [f"\\newcommand{{\\tokRatio}}{{{t0/t1:.1f}}}", f"\\newcommand{{\\tokLow}}{{{t1/2e6:.0f}}}", f"\\newcommand{{\\tokHigh}}{{{t0/2e6:.0f}}}"]
-with open(ROOT / "report/stats.tex", "a") as fh:
-    fh.write("\n".join(mac) + "\n")
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    if n == 0:
+        return (math.nan, math.nan)
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, c - h), min(1.0, c + h)
 
 
-# ---- Qwen2.5-7B via OpenCode on the GPU machine (pulled from the repo: results/core_opencode_vllm*)
-qrows = collections.defaultdict(list)
-for exp, prompt in (("core_opencode_vllm", "default"), ("core_opencode_vllm_sm", "small-model")):
-    for f in glob.glob(str(ROOT / f"results/{exp}/*/run.json")):
+def sign_p(b: int, c: int) -> float:
+    """Exact two-sided sign test (McNemar) on b vs c discordant tasks."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    p = sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
+    return min(1.0, 2 * p)
+
+
+def load(exp: str) -> list[dict]:
+    """Flattened valid runs of one experiment directory."""
+    out = []
+    for f in sorted(glob.glob(str(RES / exp / "*/run.json"))):
+        rel = f"{exp}/{Path(f).parent.name}"
         d = json.load(open(f))
-        if not d.get("valid", True):
+        if not d.get("valid", True) or rel in EXCLUDE:
             continue
         r, c = d["run"], d["correctness"]
-        p = c["by_final"][c["primary"]]
+        p = c["by_final"].get(c["primary"])
+        u = d["cost"]["usage"]
         m = d.get("merge") or {}
-        qrows[(prompt, r["strategy_id"])].append(dict(
-            pass_rate=p["task_pass_rate"], wall=d["time"]["wall_clock_s"], tok=d["cost"]["usage"]["input"],
-            conflict=m.get("conflict_rate")))
-q = [r"\begin{tabular}{@{}llrcccc@{}}", r"\toprule",
-     r"Prompt & Strat. & $n$ & Task pass & Wall (s) & In-tokens (K) & Conflict \\", r"\midrule"]
-for prompt in ("default", "small-model"):
-    for st in ("S0", "S1", "S2"):
-        v = qrows.get((prompt, st))
+        out.append(dict(
+            exp=exp, dir=Path(f).parent, raw=d, strategy=r["strategy"], pool=r["pool"], k=r["k"],
+            feats=r["features"], repeat=r["repeat"], graded=p is not None,
+            passed=set(p["passed"]) if p else set(), bundle=bool(p and p["bundle_success"]),
+            by_final=c["by_final"], own=c.get("own_pass") or {},
+            tok=u["input"] + u["output"], tin=u["input"], tout=u["output"], cached=u.get("cached_input", 0),
+            src=d["cost"].get("token_source"), wall=d["time"]["wall_clock_s"], nudges=d["time"]["nudges"],
+            timeouts=sum(1 for a in d["agents"] if a.get("timed_out")),
+            subagent_calls=sum(a.get("subagent_calls", 0) for a in d["agents"]),
+            conflict=m.get("conflict_rate"), pairwise=m.get("pairwise") or [],
+            coord=d["cost"].get("coordination_tokens", 0), s3=d.get("s3")))
+    return out
+
+
+def agg(v: list[dict]) -> dict:
+    v = [x for x in v if x["graded"]]
+    tasks = sum(x["k"] for x in v)
+    ok = sum(len(x["passed"]) for x in v)
+    return dict(n=len(v), tasks=tasks, ok=ok, bun=sum(x["bundle"] for x in v),
+                tok=sum(x["tok"] for x in v), tokmed=st.median(x["tok"] for x in v) if v else 0,
+                wall=st.median(x["wall"] for x in v) if v else 0, nudges=sum(x["nudges"] for x in v),
+                timeouts=sum(x["timeouts"] for x in v), sub=sum(x["subagent_calls"] for x in v),
+                subruns=sum(1 for x in v if x["subagent_calls"]), coord=sum(x["coord"] for x in v))
+
+
+def frac(a, n):
+    return f"{a}/{n}"
+
+
+def M(x):  # tokens -> millions, 1 decimal
+    return f"{x / 1e6:.1f}"
+
+
+def mins(s):
+    return f"{s / 60:.0f}"
+
+
+# ------------------------------------------------------------------ the Qwen3.8-27B experiments
+SETUPS = {  # key: (label, {strategy label -> experiment dir})
+    "ocpi2": ("OpenCode + pi-LoRA", {"S0": "qwen27b_core_pi", "S1": "qwen27b_core_pi", "S2": "qwen27b_core_pi",
+                                     "S3": "qwen27b_core_pi", "S3@oracle": "qwen27b_core_pi", "S4": "qwen27b_core_pi",
+                                     "S4@harness_native_encourage": "qwen27b_s4enc_pi"}),
+    "ocfp2": ("OpenCode + FP8 base", {"S0": "qwen27b_core_fp8", "S1": "qwen27b_core_fp8", "S2": "qwen27b_core_fp8",
+                                      "S3": "qwen27b_core_fp8", "S3@oracle": "qwen27b_core_fp8", "S4": "qwen27b_core_fp8",
+                                      "S4@harness_native_encourage": "qwen27b_s4enc_fp8"}),
+    "pipi2": ("pi + pi-LoRA", {"S0": "qwen27b_piharness_pi", "S1": "qwen27b_piharness_pi", "S2": "qwen27b_piharness_pi"}),
+    "ocpi3": ("OpenCode + pi-LoRA", {s: "qwen27b_k3_pi" for s in ("S0", "S1", "S2")}),
+    "ocpi4": ("OpenCode + pi-LoRA", {s: "qwen27b_k4_pi" for s in ("S0", "S1", "S2")}),
+    "pipi3": ("pi + pi-LoRA", {s: "qwen27b_k3_piharness_pi" for s in ("S0", "S1", "S2")}),
+}
+_cache: dict[str, list] = {}
+
+
+def exp_runs(exp: str) -> list[dict]:
+    if exp not in _cache:
+        _cache[exp] = load(exp)
+    return _cache[exp]
+
+
+def runs_of(setup: str, strat: str) -> list[dict]:
+    exp = SETUPS[setup][1].get(strat)
+    return [] if exp is None else [x for x in exp_runs(exp) if x["strategy"] == strat]
+
+
+A = {(s, t): agg(runs_of(s, t)) for s in SETUPS for t in SETUPS[s][1]}
+
+# ---- Table: k=2, all strategies, three setups
+ROWS = [("S0", "S0 isolated"), ("S1", "S1 one agent"), ("S2", "S2 parallel + merge"), ("S3", "S3 plan (v1)"),
+        ("S3@oracle", "S3@oracle"), ("S4", "S4 subagents"), ("S4@harness_native_encourage", "S4@encourage")]
+t = [r"\begin{tabular}{@{}l" + "rrrr" * 3 + r"@{}}", r"\toprule",
+     " & " + " & ".join(rf"\multicolumn{{4}}{{c}}{{{SETUPS[s][0]}}}" for s in ("ocpi2", "ocfp2", "pipi2")) + r" \\",
+     r"\cmidrule(lr){2-5}\cmidrule(lr){6-9}\cmidrule(lr){10-13}",
+     "Strategy" + " & Tasks & Bund. & Tok & Wall" * 3 + r" \\", r"\midrule"]
+for key, label in ROWS:
+    cells = []
+    for s in ("ocpi2", "ocfp2", "pipi2"):
+        a = A.get((s, key))
+        if not a or not a["n"]:
+            cells += ["--"] * 4
+        else:
+            cells += [frac(a["ok"], a["tasks"]), frac(a["bun"], a["n"]), M(a["tok"]), mins(a["wall"])]
+    t.append(label + " & " + " & ".join(cells) + r" \\")
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_k2.tex").write_text("\n".join(t) + "\n")
+
+# ---- Table: scaling with k (S0/S1/S2) for both harnesses on the pi model
+t = [r"\begin{tabular}{@{}llrrrrr@{}}", r"\toprule",
+     r"Harness & $k$ & Strat. & Tasks & Bund. & Tok (M) & Wall \\", r"\midrule"]
+for hk, (lab, ks) in (("oc", ("OpenCode", (2, 3, 4))), ("pi", ("pi", (2, 3)))):
+    for i, k in enumerate(ks):
+        for j, sname in enumerate(("S0", "S1", "S2")):
+            a = A[(f"{hk}pi{k}", sname)]
+            first = lab if (i == 0 and j == 0) else ""
+            kk = str(k) if j == 0 else ""
+            t.append(f"{first} & {kk} & {sname} & {frac(a['ok'], a['tasks'])} & {frac(a['bun'], a['n'])} & "
+                     f"{M(a['tok'])} & {mins(a['wall'])} \\\\")
+        if k != ks[-1]:
+            t.append(r"\addlinespace[2pt]")
+        elif hk == "oc":
+            t.append(r"\midrule")
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_k.tex").write_text("\n".join(t) + "\n")
+
+# ---- Table: S2 merge stage
+t = [r"\begin{tabular}{@{}lrrrrrrrrr@{}}", r"\toprule",
+     r"Setup, $k$ & Own & Confl. & naive & union & llm & Lost n/u/l & Res. & Waste & Par. \\", r"\midrule"]
+merge_tot = collections.Counter()
+PARS: list[float] = []
+for s, lab in (("ocpi2", "OC+pi, 2"), ("ocfp2", "OC+FP8, 2"), ("pipi2", "pi+pi, 2"), ("ocpi3", "OC+pi, 3"),
+               ("pipi3", "pi+pi, 3"), ("ocpi4", "OC+pi, 4")):
+    v = [x for x in runs_of(s, "S2") if x["graded"]]
+    tasks = sum(x["k"] for x in v)
+    own = sum(sum(1 for f in x["feats"] if x["own"].get(str(f))) for x in v)
+    pairs = sum(len(x["pairwise"]) for x in v)
+    conf = sum(sum(1 for p in x["pairwise"] if p["conflict"]) for x in v)
+    modes = {m: sum(len(x["by_final"][m]["passed"]) for x in v) for m in ("naive", "union", "llm")}
+    lost = {m: sum(len(x["by_final"][m].get("lost_in_merge", [])) for x in v) for m in ("naive", "union", "llm")}
+    tok = sum(x["tok"] for x in v)
+    coord = sum(x["coord"] for x in v)
+    waste = sum(x["raw"]["cost"].get("wasted_tokens", 0) for x in v)
+    par = st.mean(x["raw"]["time"]["effective_parallelism"] for x in v)
+    t.append(f"{lab} & {frac(own, tasks)} & {frac(conf, pairs)} & {modes['naive']} & {modes['union']} & {modes['llm']} & "
+             f"{lost['naive']}/{lost['union']}/{lost['llm']} & {100 * coord / tok:.0f}\\% & {waste / 1e6:.1f} & {par:.2f} \\\\")
+    reads = [[set(a.get("files_read", [])) for a in x["raw"]["agents"] if a["role"] == "worker"] for x in v]
+    merge_tot["reads"] += sum(sum(len(r) for r in rs) for rs in reads)
+    merge_tot["uniq"] += sum(len(set().union(*rs)) for rs in reads if rs)
+    merge_tot["shared_runs"] += sum(1 for x in v if x["raw"]["cost"].get("repeated_reads"))
+    merge_tot["runs"] += len(v)
+    for m in lost:
+        merge_tot[m] += lost[m]
+    merge_tot["own"] += own
+    merge_tot["pairs"] += pairs
+    merge_tot["conf"] += conf
+    PARS.append(par)
+    if s == "pipi3":
+        macro("piThreeOwn", own); macro("piThreeLlm", modes["llm"])
+    if s.endswith("2"):
+        merge_tot["waste2"] += waste
+    if s == "ocpi4":
+        macro("wasteKFour", f"{waste / 1e6:.1f}")
+        macro("kfourOwn", frac(own, tasks)); macro("kfourLlm", frac(modes["llm"], tasks))
+        macro("kfourLostLlm", lost["llm"]); macro("kfourRes", f"{100 * coord / tok:.0f}")
+        macro("kfourConf", frac(conf, pairs))
+    if s == "ocpi2":
+        macro("ktwoConf", frac(conf, pairs))
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_merge.tex").write_text("\n".join(t) + "\n")
+macro("lostNaive", merge_tot["naive"]); macro("lostUnion", merge_tot["union"]); macro("lostLlm", merge_tot["llm"])
+macro("dupReads", f"{100 * (merge_tot['reads'] - merge_tot['uniq']) / merge_tot['reads']:.0f}")
+macro("parLo", f"{min(PARS):.1f}"); macro("parHi", f"{max(PARS):.1f}"); macro("wasteKTwo", f"{merge_tot['waste2'] / 1e6:.1f}")
+macro("sharedReadRuns", frac(merge_tot["shared_runs"], merge_tot["runs"]))
+macro("lostOwn", merge_tot["own"]); macro("mergePairs", merge_tot["pairs"]); macro("mergeConf", merge_tot["conf"])
+
+# ---- macros for the k=2 / k-scaling prose
+NM = {"S0": "Zero", "S1": "One", "S2": "Two", "S3": "Three", "S3@oracle": "Oracle", "S4": "Four",
+      "S4@harness_native_encourage": "Enc"}
+SK = {"ocpi2": "OcPiTwo", "ocfp2": "OcFpTwo", "pipi2": "PiPiTwo", "ocpi3": "OcPiThree", "ocpi4": "OcPiFour",
+      "pipi3": "PiPiThree"}
+for (s, strat), a in A.items():
+    if not a["n"]:
+        continue
+    base = SK[s] + NM[strat]
+    lo, hi = wilson(a["ok"], a["tasks"])
+    macro(base + "Pass", frac(a["ok"], a["tasks"]))
+    macro(base + "CI", f"{lo:.2f}--{hi:.2f}")
+    macro(base + "Bun", frac(a["bun"], a["n"]))
+    macro(base + "Tok", M(a["tok"]))
+    macro(base + "Wall", mins(a["wall"]))
+
+
+def ratio_range(num_setup, den_setup, strats):
+    rs = [A[(num_setup, s)]["tok"] / A[(den_setup, s)]["tok"] for s in strats]
+    ws = [A[(num_setup, s)]["wall"] / A[(den_setup, s)]["wall"] for s in strats]
+    return min(rs), max(rs), min(ws), max(ws)
+
+
+lo, hi, wlo, whi = ratio_range("ocfp2", "ocpi2", ["S0", "S1", "S2", "S3", "S3@oracle", "S4"])
+macro("fpTokLo", f"{lo:.1f}"); macro("fpTokHi", f"{hi:.1f}"); macro("fpWallLo", f"{wlo:.1f}"); macro("fpWallHi", f"{whi:.1f}")
+lo, hi, wlo, whi = ratio_range("ocpi2", "pipi2", ["S0", "S1", "S2"])
+macro("piTokLo", f"{lo:.1f}"); macro("piTokHi", f"{hi:.1f}"); macro("piWallLo", f"{wlo:.1f}"); macro("piWallHi", f"{whi:.1f}")
+lo3, hi3, _, _ = ratio_range("ocpi3", "pipi3", ["S0", "S1", "S2"])
+macro("piTokLoThree", f"{lo3:.1f}"); macro("piTokHiThree", f"{hi3:.1f}")
+meds = [st.median(x["tok"] for x in runs_of("ocpi2", s)) / st.median(x["tok"] for x in runs_of("pipi2", s))
+        for s in ("S0", "S1", "S2")]
+macro("piMedLo", f"{min(meds):.1f}"); macro("piMedHi", f"{max(meds):.1f}")
+fp_out = sum(x["tout"] for s in ("S0", "S1", "S2", "S4") for x in runs_of("ocfp2", s))
+pi_out = sum(x["tout"] for s in ("S0", "S1", "S2", "S4") for x in runs_of("ocpi2", s))
+macro("fpOutRatio", f"{fp_out / pi_out:.1f}")
+
+
+def first_prompt_and_calls(setup):
+    """Median prompt size of an agent's first tool-bearing request, and median model calls per agent (S0)."""
+    firsts, calls = [], []
+    for x in runs_of(setup, "S0"):
+        for ag in x["raw"]["agents"]:
+            f = x["dir"] / "agents" / ag["agent_id"] / "meter.jsonl"
+            if not f.exists():
+                continue
+            reqs = [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
+            tool_reqs = [r for r in reqs if r.get("n_tools")]
+            if tool_reqs:
+                firsts.append(tool_reqs[0]["prompt_tokens"])
+            calls.append(len(reqs))
+    return st.median(firsts), st.median(calls)
+
+
+for s, nm in (("ocpi2", "Oc"), ("pipi2", "Pi")):
+    fp, nc = first_prompt_and_calls(s)
+    macro(f"firstPrompt{nm}", f"{fp / 1e3:.1f}K"); macro(f"calls{nm}", f"{nc:.0f}")
+macro("sOneTokShareKFour", f"{100 * A[('ocpi4', 'S1')]['tok'] / A[('ocpi4', 'S0')]['tok']:.0f}")
+macro("sOneMedShareKFour", f"{100 * st.median(x['tok'] for x in runs_of('ocpi4', 'S1')) / st.median(x['tok'] for x in runs_of('ocpi4', 'S0')):.0f}")
+
+
+# ---- figure: total tokens vs tasks passed, k=2 (pgfplots coordinates)
+fig = []
+for s, style in (("ocpi2", "only marks, mark=*, c1"), ("ocfp2", "only marks, mark=square*, c2"),
+                 ("pipi2", "only marks, mark=triangle*, c3")):
+    pts = []
+    for strat in ("S0", "S1", "S2", "S3@oracle", "S4"):
+        a = A.get((s, strat))
+        if a and a["n"]:
+            pts.append(f"({a['tok'] / 1e6:.2f},{100 * a['ok'] / a['tasks']:.1f}) [{strat.replace('@oracle', 'o')}]")
+    fig.append(f"\\addplot+[{style}, nodes near coords, point meta=explicit symbolic, "
+               f"every node near coord/.style={{font=\\tiny, anchor=south west, inner sep=1pt}}] coordinates {{{' '.join(pts)}}};")
+    fig.append(f"\\addlegendentry{{{SETUPS[s][0]}}}")
+(OUT / "fig_tokens.tex").write_text("\n".join(fig) + "\n")
+
+
+# ---- paired task-level comparisons vs S0 on the same bundles
+def paired(setups, strat):
+    b = c = 0
+    for s in setups:
+        s0 = {x["pool"]: x for x in runs_of(s, "S0")}
+        for x in runs_of(s, strat):
+            y = s0.get(x["pool"])
+            if not y or not x["graded"]:
+                continue
+            for f in x["feats"]:
+                b += (f in x["passed"]) and (f not in y["passed"])
+                c += (f not in x["passed"]) and (f in y["passed"])
+    return b, c
+
+
+ALLS = ["ocpi2", "ocfp2", "pipi2", "ocpi3", "ocpi4", "pipi3"]
+for strat in ("S1", "S2"):
+    b, c = paired(ALLS, strat)
+    macro(f"pair{NM[strat]}Win", b); macro(f"pair{NM[strat]}Loss", c); macro(f"pair{NM[strat]}P", f"{sign_p(b, c):.2f}")
+b, c = paired(["ocpi4"], "S2")
+macro("pairTwoKFourWin", b); macro("pairTwoKFourLoss", c); macro("pairTwoKFourP", f"{sign_p(b, c):.2f}")
+macro("pairTasks", sum(A[(s, "S0")]["tasks"] for s in ALLS))
+
+# ---- per-pool pass matrix (k=2) for failure analysis
+POOL_ORDER = ["openai_tiktoken_task/task0", "pallets_jinja_task/task1559", "pallets_jinja_task/task1621",
+              "dottxt_ai_outlines_task/task1655", "llama_index_task/task17244", "pallets_click_task/task2800",
+              "dspy_task/task8563"]
+cols = [("ocpi2", s) for s in ("S0", "S1", "S2", "S4")] + [("ocfp2", s) for s in ("S0", "S1", "S2", "S4")] + \
+       [("pipi2", s) for s in ("S0", "S1", "S2")]
+t = [r"\begin{tabular}{@{}l" + "c" * len(cols) + r"@{}}", r"\toprule",
+     r" & \multicolumn{4}{c}{OC + pi-LoRA} & \multicolumn{4}{c}{OC + FP8} & \multicolumn{3}{c}{pi + pi-LoRA} \\",
+     r"\cmidrule(lr){2-5}\cmidrule(lr){6-9}\cmidrule(lr){10-12}",
+     "Pool & " + " & ".join(s for _, s in cols) + r" \\", r"\midrule"]
+for p in POOL_ORDER:
+    cells = []
+    for s, strat in cols:
+        x = next((r for r in runs_of(s, strat) if r["pool"] == p), None)
+        cells.append("--" if x is None else str(len(x["passed"])))
+    t.append(POOLS[p] + " & " + " & ".join(cells) + r" \\")
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_pool.tex").write_text("\n".join(t) + "\n")
+solved = collections.defaultdict(set)
+for s in ("ocpi2", "ocfp2", "pipi2"):
+    for strat in SETUPS[s][1]:
+        for x in runs_of(s, strat):
+            solved[x["pool"]] |= x["passed"]
+pairs = {x["pool"]: x["feats"] for x in runs_of("ocpi2", "S0")}
+never = [(p, f) for p, fs in pairs.items() for f in fs if f not in solved[p]]
+macro("neverSolved", len(never))
+macro("neverSolvedList", ", ".join(f"{POOLS[p]} f{f}" for p, f in sorted(never)))
+macro("ktwoTasks", sum(len(fs) for fs in pairs.values()))
+
+# ---- nudges / timeouts / totals across all Qwen3.8-27B runs
+qexps = ["qwen27b_core_pi", "qwen27b_core_fp8", "qwen27b_piharness_pi", "qwen27b_k3_pi", "qwen27b_k4_pi",
+         "qwen27b_k3_piharness_pi", "qwen27b_s4enc_pi", "qwen27b_s4enc_fp8", "qwen27b_s3plan_pi",
+         "qwen27b_s3plan_fp8", "qwen27b_s3v2_pi"]
+allq = [x for e in qexps for x in exp_runs(e)]
+macro("qRuns", len(allq))
+macro("qAgents", sum(len(x["raw"]["agents"]) for x in allq))
+macro("qTimeouts", sum(x["timeouts"] for x in allq))
+macro("qNudgedRuns", sum(1 for x in allq if x["nudges"]))
+macro("qProxy", sum(1 for x in allq if x["src"] == "proxy"))
+macro("qTokTotal", f"{sum(x['tok'] for x in allq) / 1e6:.0f}")
+macro("qWallHours", f"{sum(x['wall'] for x in allq) / 3600:.0f}")
+macro("qInvalid", sum(1 for e in qexps for f in glob.glob(str(RES / e / '*/run.json'))
+                      if not json.load(open(f)).get("valid", True)))
+macro("qCachedShare", f"{100 * sum(x['cached'] for x in allq) / sum(x['tin'] for x in allq):.0f}")
+
+# ---- S4 subagent use
+for s, nm in (("ocpi2", "Pi"), ("ocfp2", "Fp")):
+    a, e = A[(s, "S4")], A[(s, "S4@harness_native_encourage")]
+    macro(f"sFour{nm}Sub", a["sub"]); macro(f"sFour{nm}SubRuns", a["subruns"])
+    macro(f"sEnc{nm}Sub", e["sub"]); macro(f"sEnc{nm}SubRuns", e["subruns"]); macro(f"sEnc{nm}N", e["n"])
+    macro(f"sEnc{nm}TO", e["timeouts"])
+macro("sFourDefaultRuns", A[("ocpi2", "S4")]["n"] + A[("ocfp2", "S4")]["n"])
+macro("sFourDefaultSub", A[("ocpi2", "S4")]["sub"] + A[("ocfp2", "S4")]["sub"])
+
+# ---- S3 planning quality
+S3SETS = [("OC+pi, v1", "qwen27b_core_pi", "S3", 2), ("OC+FP8, v1", "qwen27b_core_fp8", "S3", 2),
+          ("OC+pi", "qwen27b_s3plan_pi", "S3@planonly", 2), ("OC+FP8", "qwen27b_s3plan_fp8", "S3@planonly", 2),
+          ("OC+pi (exec.)", "qwen27b_s3v2_pi", "S3", 2), ("OC+pi", "qwen27b_k3_pi", "S3@planonly", 3),
+          ("pi+pi", "qwen27b_piharness_pi", "S3@planonly", 2)]
+t = [r"\begin{tabular}{@{}lrrrrrrr@{}}", r"\toprule",
+     r"Planner & $k$ & Runs & Fallb. & 1 group & Recall & Prec. & Clash rec. \\", r"\midrule"]
+v2_plans = v2_one = v2_fb = 0
+for lab, exp, strat, k in S3SETS:
+    v = [x for x in exp_runs(exp) if x["strategy"] == strat]
+    fb = sum(1 for x in v if x["s3"].get("fallback"))
+    ok = [x for x in v if not x["s3"].get("fallback")]
+    one = sum(1 for x in ok if len(x["s3"]["groups"]) == 1)
+    rec = [x["s3"]["planning"]["file_recall"] for x in ok]
+    pre = [x["s3"]["planning"]["file_precision"] for x in ok]
+    cr = [x["s3"]["planning"]["clash_vs_shared_gold_file"]["recall"] for x in ok
+          if x["s3"]["planning"]["clash_vs_shared_gold_file"]["recall"] is not None]
+    t.append(f"{lab} & {k} & {len(v)} & {fb} & {one}/{len(ok)} & {st.mean(rec):.2f} & {st.mean(pre):.2f} & {st.mean(cr):.2f} \\\\")
+    if "v1" not in lab:
+        v2_plans += len(v); v2_one += one; v2_fb += fb
+    if exp == "qwen27b_core_fp8":
+        t.append(r"\midrule")
+    if exp == "qwen27b_core_pi":
+        macro("sThreeVOneFbPi", fb)
+    if exp == "qwen27b_core_fp8":
+        macro("sThreeVOneFbFp", fb)
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_s3.tex").write_text("\n".join(t) + "\n")
+macro("sThreePlans", v2_plans); macro("sThreeOne", v2_one); macro("sThreeFb", v2_fb)
+split = [x for x in exp_runs("qwen27b_piharness_pi") if x["strategy"] == "S3@planonly" and x["s3"].get("executed")]
+macro("sThreeSplitN", len(split))
+if split:
+    x = split[0]
+    macro("sThreeSplitPool", POOLS[x["pool"]])
+    macro("sThreeSplitPass", frac(len(x["passed"]), x["k"]))
+    macro("sThreeSplitRecall", f"{x['s3']['planning']['file_recall']:.2f}")
+v2 = [x for x in exp_runs("qwen27b_s3v2_pi") if x["strategy"] == "S3"]
+macro("sThreeExecPass", frac(sum(len(x["passed"]) for x in v2), sum(x["k"] for x in v2)))
+macro("sThreeExecN", len(v2))
+
+# ---- CooperBench overlap structure (dataset, not runs)
+from parbench.dataset import load_gold_conflicts, load_pools  # noqa: E402
+
+ds = ROOT / "external/CooperBench/dataset"
+pools = load_pools(ds)
+gcs = {(p, min(a, b), max(a, b)) for p, a, b in load_gold_conflicts(ds)}
+npairs = nshare = nconf = core_pairs = core_share = 0
+for pid, pool in pools.items():
+    gold = {fid: set(f.gold_files()) for fid, f in pool.features.items()}
+    for a, b in itertools.combinations(sorted(gold), 2):
+        npairs += 1
+        sh = bool(gold[a] & gold[b])
+        nshare += sh
+        nconf += (pid, a, b) in gcs
+        if pid in POOL_ORDER:
+            core_pairs += 1; core_share += sh
+macro("cbPools", len(pools)); macro("cbTasks", sum(len(p.features) for p in pools.values()))
+macro("cbPairs", npairs); macro("cbShare", nshare); macro("cbGoldConf", nconf)
+macro("cbGoldConfPct", f"{100 * nconf / npairs:.0f}")
+macro("cbCorePairs", core_pairs); macro("cbCoreShare", core_share)
+
+# ------------------------------------------------------------------ mid-term setups (agy, Qwen2.5-7B)
+spec = importlib.util.spec_from_file_location("recheck", ROOT / "scripts/recheck_tokens.py")
+recheck = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(recheck)
+from parbench.config import Usage  # noqa: E402
+
+
+def agy_tokens(x) -> tuple[int, int]:
+    """(recorded, re-parsed) total tokens of one agy run (same lookup as scripts/recheck_tokens.py)."""
+    old, new = Usage(), Usage()
+    for ag in x["raw"]["agents"]:
+        adir = x["dir"] / "agents" / ag["agent_id"]
+        if ag["role"] == "resolver":
+            adir = next(iter(x["dir"].glob(f"merge/*/{ag['agent_id']}")), adir)
+        if not (adir / "record.json").exists():
+            adir = next((p.parent for p in x["dir"].rglob("record.json")
+                         if json.loads(p.read_text())["agent_id"] == ag["agent_id"]), adir)
+        old = old + Usage(**{k: v for k, v in ag["usage"].items() if k in Usage.__dataclass_fields__})
+        new = new + recheck.recheck_agent(adir, ag)
+    return old.total, new.total
+
+
+agy = load("core_agy")
+t = [r"\begin{tabular}{@{}llrrrrr@{}}", r"\toprule",
+     r"Model & Strat. & $n$ & Tasks & Bund. & Tok (M) & Wall \\", r"\midrule"]
+allold = allnew = 0
+for model, lab in (("gemini-flash-agy", "Gemini Flash"), ("gpt-oss-120b-agy", "GPT-OSS")):
+    for i, s in enumerate(("S0", "S1", "S2", "S4")):
+        v = [x for x in agy if x["raw"]["run"]["model"] == model and x["strategy"] == s]
         if not v:
             continue
-        conf = [x["conflict"] for x in v if x["conflict"] is not None]
-        q.append(f"{prompt} & {st} & {len(v)} & {statistics.mean(x['pass_rate'] for x in v):.2f} & "
-                 f"{statistics.median(x['wall'] for x in v):.0f} & {statistics.median(x['tok'] for x in v)/1e3:.0f} & "
-                 f"{(f'{statistics.mean(conf):.2f}' if conf else '--')} \\\\")
-    if prompt == "default":
-        q.append(r"\midrule")
-q += [r"\bottomrule", r"\end{tabular}"]
-(ROOT / "report/tables_qwen.tex").write_text("\n".join(q) + "\n")
+        a = agg(v)
+        toks = [agy_tokens(x) for x in v]
+        old, new = sum(o for o, _ in toks), sum(n for _, n in toks)
+        allold += old; allnew += new
+        star = r"$^\dagger$" if s == "S2" else ""
+        t.append(f"{lab if i == 0 else ''} & {s}{star} & {a['n']} & {frac(a['ok'], a['tasks'])} & {frac(a['bun'], a['n'])} & "
+                 f"{M(new)} ({M(old)}) & {mins(a['wall'])} \\\\")
+        mm = "Gem" if model.startswith("gemini") else "Oss"
+        macro(f"agy{mm}{NM[s]}Pass", frac(a["ok"], a["tasks"]))
+        macro(f"agy{mm}{NM[s]}Tok", M(new))
+    if model.startswith("gemini"):
+        t.append(r"\midrule")
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_agy.tex").write_text("\n".join(t) + "\n")
+macro("agyOver", f"{100 * (allold - allnew) / allnew:.0f}")
+macro("agyValid", len(agy)); macro("agyExcluded", sum(1 for k in EXCLUDE if k.startswith("core_agy/")))
+macro("agyInfraDir", len(glob.glob(str(RES / "core_agy_infra_failed/*/run.json"))))
+macro("agyWebDir", len(glob.glob(str(RES / "core_agy_web_contaminated/*/run.json"))))
+
+q7 = load("core_opencode_vllm") + load("core_opencode_vllm_sm")
+macro("qSevenRuns", len(q7)); macro("qSevenPass", sum(len(x["passed"]) for x in q7))
+macro("qSevenTasks", sum(x["k"] for x in q7))
+
+macro("asof", datetime.datetime.now().strftime("%-d %b %Y, %H:%M"))
+(OUT / "stats.tex").write_text("\n".join(mac) + "\n")
+print(f"wrote {len(mac)} macros; Qwen3.8-27B runs: {len(allq)}; agy valid runs: {len(agy)}")
+
+# ---- Table: every experiment directory used in the report
+EXPS = [("qwen27b_core_pi", "OpenCode", "pi-LoRA"), ("qwen27b_core_fp8", "OpenCode", "FP8 base"),
+        ("qwen27b_s4enc_pi", "OpenCode", "pi-LoRA"), ("qwen27b_s4enc_fp8", "OpenCode", "FP8 base"),
+        ("qwen27b_s3plan_pi", "OpenCode", "pi-LoRA"), ("qwen27b_s3plan_fp8", "OpenCode", "FP8 base"),
+        ("qwen27b_s3v2_pi", "OpenCode", "pi-LoRA"), ("qwen27b_k3_pi", "OpenCode", "pi-LoRA"),
+        ("qwen27b_k4_pi", "OpenCode", "pi-LoRA"), ("qwen27b_piharness_pi", "pi", "pi-LoRA"),
+        ("qwen27b_k3_piharness_pi", "pi", "pi-LoRA"), ("qwen27b_pi_click", "OpenCode", "pi-LoRA"),
+        ("qwen27b_fp8_click", "OpenCode", "FP8 base"), ("core_agy", "agy", "Gemini / GPT-OSS"),
+        ("core_opencode_vllm", "OpenCode", "Qwen2.5-7B"), ("core_opencode_vllm_sm", "OpenCode", "Qwen2.5-7B")]
+t = [r"\begin{tabular}{@{}lllrlr@{}}", r"\toprule", r"\texttt{results/} & Harness & Model & $k$ & Strategies & Runs \\",
+     r"\midrule"]
+for exp, h, mdl in EXPS:
+    runs = exp_runs(exp)
+    ks = sorted({x["k"] for x in runs})
+    strats = []
+    for x in runs:
+        lab = x["strategy"].replace("@harness_native_encourage", "@enc").replace("@planonly", "@plan").replace("@oracle", "@orc").replace("+small_model", "+sm")
+        if lab not in strats:
+            strats.append(lab)
+    strats.sort()
+    name = exp.replace("_", "\\_")
+    t.append(f"\\texttt{{{name}}} & {h} & {mdl} & {','.join(map(str, ks))} & {' '.join(strats)} & {len(runs)} \\\\")
+t += [r"\bottomrule", r"\end{tabular}"]
+(OUT / "tab_exps.tex").write_text("\n".join(t) + "\n")
+
+# ---- ranges quoted in the k=2 prose
+k2 = [A[(s, t)] for s in ("ocpi2", "ocfp2", "pipi2") for t in SETUPS[s][1] if A[(s, t)]["n"]]
+mac.append(f"\\newcommand{{\\ktwoMin}}{{{min(a['ok'] for a in k2)}}}")
+mac.append(f"\\newcommand{{\\ktwoMax}}{{{max(a['ok'] for a in k2)}}}")
+ratios = [max(A[(s, t)]["tok"] for t in SETUPS[s][1]) / min(A[(s, t)]["tok"] for t in SETUPS[s][1]) for s in ("ocpi2", "ocfp2", "pipi2")]
+mac.append(f"\\newcommand{{\\stratTokRatio}}{{{max(ratios):.1f}}}")
+(OUT / "stats.tex").write_text("\n".join(mac) + "\n")
