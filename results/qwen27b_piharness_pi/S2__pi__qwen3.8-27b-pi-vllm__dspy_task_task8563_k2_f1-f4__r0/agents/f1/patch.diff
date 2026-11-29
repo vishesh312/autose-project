@@ -1,0 +1,45 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..417b8b74 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,6 @@
+ import asyncio
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -291,6 +292,33 @@ class ToolCalls(Type):
+             "Arguments must be provided in JSON format."
+         )
+ 
++    @classmethod
++    def validate_input(cls, data) -> Any:
++        """Validate and normalize tool call inputs into a consistent structure.
++
++        Handles variations in LM output formats: the canonical ``{"tool_calls": [...]}`` structure, a
++        single tool-call object ``{"name": ..., "args": ...}``, or a bare list of tool-call objects.
++
++        Returns a plain Python structure (dict/list/string), not a ``ToolCalls`` instance.
++        """
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, TypeError):
++                # Not valid JSON; return the original string unchanged.
++                return data
++
++        if isinstance(data, list):
++            # A bare list of tool-call objects: wrap it in the canonical container.
++            return {"tool_calls": data}
++
++        if isinstance(data, dict):
++            if "tool_calls" not in data and "name" in data and "args" in data:
++                # A single tool-call object without the outer `tool_calls` key.
++                return {"tool_calls": [data]}
++
++        return data
++
+     def format(self) -> list[dict[str, Any]]:
+         # The tool_call field is compatible with OpenAI's tool calls schema.
+         return [

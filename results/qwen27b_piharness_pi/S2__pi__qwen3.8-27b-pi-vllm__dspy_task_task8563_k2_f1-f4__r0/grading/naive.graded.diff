@@ -1,0 +1,101 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..112b7e5f 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -256,8 +258,30 @@ class Tool(Type):
+ 
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
++        model_config = {"frozen": False}
++
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def model_post_init(self, __context: Any) -> None:
++            # Compute a deterministic fingerprint once at creation time.
++            canonical_args = _canonicalize_for_fingerprint(self.args)
++            canonical_repr = json.dumps(
++                {"name": self.name, "args": canonical_args},
++                sort_keys=True,
++                separators=(",", ":"),
++            )
++            fingerprint = hashlib.sha256(canonical_repr.encode("utf-8")).hexdigest()
++            object.__setattr__(self, "fingerprint", fingerprint)
++            object.__setattr__(self, "id", fingerprint[:8])
++
++        def __setattr__(self, name: str, value: Any) -> None:
++            # Treat fingerprint and id as read-only metadata.
++            if name in ("fingerprint", "id"):
++                raise AttributeError(f"'{name}' is a read-only attribute and cannot be modified.")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 
+@@ -291,6 +315,33 @@ class ToolCalls(Type):
+             "Arguments must be provided in JSON format."
+         )
+ 
++    @classmethod
++    def validate_input(cls, data) -> Any:
++        """Validate and normalize tool call inputs into a consistent structure.
++
++        Handles variations in LM output formats: the canonical ``{"tool_calls": [...]}`` structure, a
++        single tool-call object ``{"name": ..., "args": ...}``, or a bare list of tool-call objects.
++
++        Returns a plain Python structure (dict/list/string), not a ``ToolCalls`` instance.
++        """
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, TypeError):
++                # Not valid JSON; return the original string unchanged.
++                return data
++
++        if isinstance(data, list):
++            # A bare list of tool-call objects: wrap it in the canonical container.
++            return {"tool_calls": data}
++
++        if isinstance(data, dict):
++            if "tool_calls" not in data and "name" in data and "args" in data:
++                # A single tool-call object without the outer `tool_calls` key.
++                return {"tool_calls": [data]}
++
++        return data
++
+     def format(self) -> list[dict[str, Any]]:
+         # The tool_call field is compatible with OpenAI's tool calls schema.
+         return [
+@@ -310,6 +361,23 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _canonicalize_for_fingerprint(value: Any) -> Any:
++    """Recursively canonicalize a value for deterministic fingerprinting.
++
++    - Sort dict keys (recursively).
++    - Convert tuples to lists.
++    - Strip leading/trailing whitespace from string values.
++    - Preserve numeric and boolean types (no type coercion).
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize_for_fingerprint(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))}
++    if isinstance(value, (list, tuple)):
++        return [_canonicalize_for_fingerprint(item) for item in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 
