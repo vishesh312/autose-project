@@ -1,0 +1,169 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..e5f639d 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -158,6 +158,55 @@ class ParameterSource(enum.Enum):
+     """Used a prompt to confirm a default or provide a value."""
+ 
+ 
++def _run_with_timeout(func: t.Callable[[], t.Any], timeout: float) -> bool:
++    """Run ``func`` limited to ``timeout`` seconds.
++
++    On POSIX platforms and when running in the main thread, a ``SIGALRM``
++    based timeout is used to interrupt a blocking ``func``. Returns `True`
++    if ``func`` was interrupted by the timeout, `False` if it completed
++    normally. On platforms or in threads where signals are unavailable, the
++    function runs without a limit and returns `False`.
++    """
++    import threading
++
++    try:
++        import signal
++    except ImportError:  # pragma: no cover
++        signal = None  # type: ignore[assignment]
++
++    can_use_signal = (
++        signal is not None
++        and hasattr(signal, "SIGALRM")
++        and threading.current_thread() is threading.main_thread()
++    )
++
++    if not can_use_signal:
++        func()
++        return False
++
++    def _handler(signum: int, frame: t.Any) -> None:  # noqa: ANN001
++        raise _CleanupTimeoutError()
++
++    old_handler = signal.signal(signal.SIGALRM, _handler)
++    signal.setitimer(signal.ITIMER_REAL, timeout)
++
++    try:
++        func()
++    except _CleanupTimeoutError:
++        return True
++    finally:
++        signal.setitimer(signal.ITIMER_REAL, 0)
++        signal.signal(signal.SIGALRM, old_handler)
++
++    return False
++
++
++class _CleanupTimeoutError(Exception):
++    """Internal exception raised to interrupt a cleanup operation that
++    exceeded its configured :attr:`Context.cleanup_timeout`.
++    """
++
++
+ class Context:
+     """The context is a special internal object that holds state relevant
+     for the script execution at every single level.  It's normally invisible
+@@ -228,6 +277,12 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: Maximum time in seconds to allow
++        :meth:`close` to run cleanup operations. If cleanup does not
++        complete within the timeout, it is forcibly interrupted and the
++        timeout is logged. A value of `None` (the default) allows
++        cleanup to run without a time limit. Must be a positive number
++        when set.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +335,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +483,27 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is not None:
++            if not isinstance(cleanup_timeout, (int, float)) or isinstance(
++                cleanup_timeout, bool
++            ):
++                raise TypeError(
++                    "cleanup_timeout must be a float or None, "
++                    f"got {type(cleanup_timeout).__name__}"
++                )
++
++            if cleanup_timeout <= 0:
++                raise ValueError(
++                    f"cleanup_timeout must be a positive float, got {cleanup_timeout}"
++                )
++
++        #: The maximum time in seconds allowed for :meth:`close` to run
++        #: cleanup operations. `None` allows cleanup to run without a
++        #: time limit.
++        self.cleanup_timeout: float | None = (
++            float(cleanup_timeout) if cleanup_timeout is not None else None
++        )
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -606,11 +683,38 @@ class Context:
+         """Invoke all close callbacks registered with
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
++
++        If :attr:`cleanup_timeout` is set and cleanup does not complete
++        within the timeout, the cleanup is forcibly interrupted and the
++        timeout is logged.
+         """
+-        self._exit_stack.close()
++        stack = self._exit_stack
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++        if self.cleanup_timeout is None:
++            stack.close()
++            return
++
++        try:
++            timed_out = _run_with_timeout(stack.close, self.cleanup_timeout)
++        except Exception:
++            import logging
++
++            logging.getLogger("click").exception(
++                "Context cleanup raised an exception and was skipped."
++            )
++            return
++
++        if timed_out:
++            import logging
++
++            logging.getLogger("click").warning(
++                "Context cleanup timed out after %s seconds and was "
++                "interrupted.",
++                self.cleanup_timeout,
++            )
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..6bfce54 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -271,8 +271,13 @@ class ShellComplete:
+         :param incomplete: Value being completed. May be empty.
+         """
+         ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
+-        obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+-        return obj.shell_complete(ctx, incomplete)
++        try:
++            obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
++            return obj.shell_complete(ctx, incomplete)
++        finally:
++            # Close the context so any cleanup callbacks registered during
++            # completion run. Respect a configured cleanup timeout.
++            ctx.close()
+ 
+     def format_completion(self, item: CompletionItem) -> str:
+         """Format a completion item into the form recognized by the
