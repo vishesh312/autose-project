@@ -1,0 +1,74 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..1d500d4 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -355,6 +355,7 @@ class InternationalizationExtension(Extension):
+         """Parse a translatable tag."""
+         lineno = next(parser.stream).lineno
+         num_called_num = False
++        context: t.Optional[str] = None
+ 
+         # find all the variables referenced.  Additionally a variable can be
+         # defined in the body of the trans block too, but this is checked at
+@@ -363,6 +364,12 @@ class InternationalizationExtension(Extension):
+         plural_expr_assignment: t.Optional[nodes.Assign] = None
+         variables: t.Dict[str, nodes.Expr] = {}
+         trimmed = None
++
++        # Check for an optional context string as the first token.
++        token = parser.stream.current
++        if token.type == "string":
++            next(parser.stream)
++            context = token.value
+         while parser.stream.current.type != "block_end":
+             if variables:
+                 parser.stream.expect("comma")
+@@ -459,6 +466,7 @@ class InternationalizationExtension(Extension):
+             plural_expr,
+             bool(referenced),
+             num_called_num and have_plural,
++            context,
+         )
+         node.set_lineno(lineno)
+         if plural_expr_assignment is not None:
+@@ -514,6 +522,7 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr],
+         vars_referenced: bool,
+         num_called_num: bool,
++        context: t.Optional[str],
+     ) -> nodes.Output:
+         """Generates a useful node from the data provided."""
+         newstyle = self.environment.newstyle_gettext  # type: ignore
+@@ -526,17 +535,27 @@ class InternationalizationExtension(Extension):
+             if plural:
+                 plural = plural.replace("%%", "%")
+ 
++        args: t.List[nodes.Expr] = []
++        if context is not None:
++            args.append(nodes.Const(context))
++
+         # singular only:
+         if plural_expr is None:
+-            gettext = nodes.Name("gettext", "load")
+-            node = nodes.Call(gettext, [nodes.Const(singular)], [], None, None)
++            funcname = "pgettext" if context is not None else "gettext"
++            node = nodes.Call(
++                nodes.Name(funcname, "load"),
++                args + [nodes.Const(singular)],
++                [],
++                None,
++                None,
++            )
+ 
+         # singular and plural
+         else:
+-            ngettext = nodes.Name("ngettext", "load")
++            funcname = "npgettext" if context is not None else "ngettext"
+             node = nodes.Call(
+-                ngettext,
+-                [nodes.Const(singular), nodes.Const(plural), plural_expr],
++                nodes.Name(funcname, "load"),
++                args + [nodes.Const(singular), nodes.Const(plural), plural_expr],
+                 [],
+                 None,
+                 None,

@@ -1,0 +1,71 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..c96569e 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -445,6 +445,8 @@ class InternationalizationExtension(Extension):
+         elif plural_expr is None:
+             parser.fail("pluralize without variables", lineno)
+ 
++        self._validate_trans_variables(variables, parser, lineno)
++
+         if trimmed is None:
+             trimmed = self.environment.policies["ext.i18n.trimmed"]
+         if trimmed:
+@@ -469,6 +471,57 @@ class InternationalizationExtension(Extension):
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 
++    def _validate_trans_variables(
++        self, variables: t.Dict[str, nodes.Expr], parser: "Parser", lineno: int
++    ) -> None:
++        """Validate all variables in a translation block.
++
++        Checks that variable names follow Python identifier rules and do
++        not conflict with translation function names, and that the
++        expressions assigned to them are suitable for translation
++        contexts.
++        """
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r} in translation block. "
++                    "Variable names must be valid Python identifiers.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in GETTEXT_FUNCTIONS:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation "
++                    "function names. Choose a different variable name.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self, name: str, expr: nodes.Expr, parser: "Parser", lineno: int
++    ) -> None:
++        """Validate a single translation variable expression.
++
++        Only expression types that can be used in translation contexts
++        are allowed.
++        """
++        if isinstance(
++            expr, (nodes.Const, nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test)
++        ):
++            return
++        if isinstance(expr, nodes.Call) and isinstance(expr.node, nodes.Name):
++            return
++        parser.fail(
++            f"Invalid template data in expression for translation variable "
++            f"{name!r}. The expression cannot be used in translation "
++            "contexts; only literals, variable references, simple "
++            "function calls, attribute access, filters and tests are "
++            "allowed.",
++            lineno,
++            exc=TemplateSyntaxError,
++        )
++
+     def _parse_block(
+         self, parser: "Parser", allow_pluralize: bool
+     ) -> t.Tuple[t.List[str], str]:
