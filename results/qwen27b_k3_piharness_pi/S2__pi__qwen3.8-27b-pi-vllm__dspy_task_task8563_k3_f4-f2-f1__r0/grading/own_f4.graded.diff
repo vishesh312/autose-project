@@ -1,0 +1,54 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..febf7f47 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -258,6 +260,17 @@ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data):
++            super().__init__(**data)
++            canonicalized_args = _canonicalize_args(self.args)
++            canonical_repr = {"name": self.name, "args": canonicalized_args}
++            canonical_json = json.dumps(canonical_repr, sort_keys=True, separators=(",", ":"))
++            hex_hash = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
++            self.fingerprint = hex_hash
++            self.id = hex_hash[:8]
+ 
+     tool_calls: list[ToolCall]
+ 
+@@ -310,6 +323,23 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _canonicalize_args(args: Any) -> Any:
++    """Recursively canonicalize tool call args for fingerprinting.
++
++    - Sorts dict keys recursively.
++    - Converts tuples to lists.
++    - Strips leading/trailing whitespace from string values.
++    - Preserves numeric and boolean types (no type coercion beyond string trimming).
++    """
++    if isinstance(args, dict):
++        return {k: _canonicalize_args(v) for k, v in sorted(args.items())}
++    if isinstance(args, (list, tuple)):
++        return [_canonicalize_args(item) for item in args]
++    if isinstance(args, str):
++        return args.strip()
++    return args
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 

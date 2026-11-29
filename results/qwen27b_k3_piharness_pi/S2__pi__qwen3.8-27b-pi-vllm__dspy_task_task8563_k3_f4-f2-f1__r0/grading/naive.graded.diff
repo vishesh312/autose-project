@@ -1,0 +1,114 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..7d174eb6 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -258,6 +260,17 @@ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data):
++            super().__init__(**data)
++            canonicalized_args = _canonicalize_args(self.args)
++            canonical_repr = {"name": self.name, "args": canonicalized_args}
++            canonical_json = json.dumps(canonical_repr, sort_keys=True, separators=(",", ":"))
++            hex_hash = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
++            self.fingerprint = hex_hash
++            self.id = hex_hash[:8]
+ 
+     tool_calls: list[ToolCall]
+ 
+@@ -291,6 +304,59 @@ class ToolCalls(Type):
+             "Arguments must be provided in JSON format."
+         )
+ 
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Normalize varied LM output formats for `dspy.ToolCalls` into the canonical Python structure.
++
++        Language models may return tool calls in several non-canonical formats. This helper accepts the
++        raw data (which may be a dict, list, or JSON string) and normalizes it so that downstream parsing
++        can rely on a single structure.
++
++        Accepted inputs and their normalized outputs:
++            - ``{"tool_calls": [...]}`` -> returned unchanged (dict with ``tool_calls``).
++            - ``{"name": ..., "args": ...}`` (no ``tool_calls`` key) -> wrapped into
++              ``{"tool_calls": [{...}]}``.
++            - ``[{"name": ..., "args": ...}, ...]`` (bare list) -> wrapped into
++              ``{"tool_calls": [...]}``.
++            - JSON strings of the above -> parsed and normalized accordingly.
++            - Non-JSON strings -> returned unchanged.
++
++        Args:
++            data: The raw data received from an LM.
++
++        Returns:
++            The normalized Python structure (dict with ``tool_calls``, a single dict, or a list), or the
++            original string if it could not be parsed as JSON.
++        """
++        # Parse JSON strings into Python structures first.
++        if isinstance(data, str):
++            stripped = data.strip()
++            # Only attempt to parse strings that look like JSON to avoid corrupting plain text.
++            if stripped.startswith("{") or stripped.startswith("["):
++                try:
++                    data = json.loads(stripped)
++                except (json.JSONDecodeError, ValueError):
++                    # Not valid JSON; return the original string unchanged.
++                    return data
++            else:
++                # Plain non-JSON string; return unchanged.
++                return data
++
++        # A bare list of tool-call dicts -> wrap in the ``tool_calls`` container.
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        # A dict with a ``tool_calls`` key -> already canonical.
++        if isinstance(data, dict) and "tool_calls" in data:
++            return data
++
++        # A single tool-call object without the outer ``tool_calls`` key -> wrap it in a list.
++        if isinstance(data, dict) and "name" in data and "args" in data:
++            return {"tool_calls": [data]}
++
++        # Fallback: return the data unchanged.
++        return data
++
+     def format(self) -> list[dict[str, Any]]:
+         # The tool_call field is compatible with OpenAI's tool calls schema.
+         return [
+@@ -310,6 +376,23 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _canonicalize_args(args: Any) -> Any:
++    """Recursively canonicalize tool call args for fingerprinting.
++
++    - Sorts dict keys recursively.
++    - Converts tuples to lists.
++    - Strips leading/trailing whitespace from string values.
++    - Preserves numeric and boolean types (no type coercion beyond string trimming).
++    """
++    if isinstance(args, dict):
++        return {k: _canonicalize_args(v) for k, v in sorted(args.items())}
++    if isinstance(args, (list, tuple)):
++        return [_canonicalize_args(item) for item in args]
++    if isinstance(args, str):
++        return args.strip()
++    return args
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 
