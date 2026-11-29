@@ -1,0 +1,16 @@
+
+
+Both tasks explicitly target `outlines/types/__init__.py`, where module-level `Regex` type definitions live (e.g., `whitespace` at line 49, `sentence`/`paragraph` at lines 52-53, `email` at line 58). The new types are plain module-level `Regex(...)` instances, so no other glue files need changes — `outlines/__init__.py` only imports the DSL functions (`regex, json_schema, cfg`), not individual types.
+
+```json
+{
+  "tasks": [
+    {"id": "f1", "files": [
+      {"path": "outlines/types/__init__.py", "functions": ["hex_str", "uuid4", "ipv4"], "confidence": "high"}
+    ]},
+    {"id": "f3", "files": [
+      {"path": "outlines/types/__init__.py", "functions": ["octal_str"], "confidence": "high"}
+    ]}
+  ]
+}
+```
