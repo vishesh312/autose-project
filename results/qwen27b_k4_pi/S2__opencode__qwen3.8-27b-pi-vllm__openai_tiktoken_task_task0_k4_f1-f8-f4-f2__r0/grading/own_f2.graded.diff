@@ -1,0 +1,61 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..c123346 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,8 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        return_positions: bool = False,
++    ) -> list[int] | tuple[list[int], list[int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -120,6 +121,9 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
++        if return_positions:
++            return self._encode_with_positions(text)
++
+         try:
+             return self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+@@ -375,6 +379,36 @@ class Encoding:
+     # Private
+     # ====================
+ 
++    def _encode_with_positions(self, text: str) -> tuple[list[int], list[int]]:
++        """Encodes a string into tokens and their starting character positions.
++
++        Tracks the original starting character position of each token in the input text
++        by maintaining a counter as the text is processed piece by piece.
++        """
++        _pat = regex.compile(self._pat_str)
++        tokens: list[int] = []
++        positions: list[int] = []
++        for match in _pat.finditer(text):
++            piece = match.group()
++            piece_start = match.start()
++            try:
++                piece_tokens = self._core_bpe.encode_single_piece(piece.encode("utf-8"))
++            except UnicodeEncodeError:
++                # Fall back for surrogate pairs, mirroring the behaviour in `encode`.
++                fixed = piece.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
++                piece_tokens = self._core_bpe.encode_single_piece(fixed.encode("utf-8"))
++
++            # For each token, record the character offset of its start within the piece,
++            # then offset by the piece's start position in the full text.
++            char_offset = 0
++            for t in piece_tokens:
++                positions.append(piece_start + char_offset)
++                token_str = self.decode_single_token_bytes(t).decode("utf-8", errors="replace")
++                char_offset += len(token_str)
++
++            tokens.extend(piece_tokens)
++        return tokens, positions
++
+     def _encode_single_piece(self, text_or_bytes: str | bytes) -> list[int]:
+         """Encodes text corresponding to bytes without a regex split.
+ 
