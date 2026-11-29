@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import ModelSpec, Usage
-from . import meter
+from . import agy_accounts, meter
 from .harnesses.base import Harness, ParsedRun, RunOptions, looks_like_question
 from .prompts import render
 from .sandbox import Container
@@ -109,10 +109,9 @@ def infra_wait_s(error: str | None, retry_no: int) -> int | None:
     """Seconds to wait if `error` is a retryable service problem (quota, capacity, rate limit), else None."""
     if not error or not _INFRA.search(error) or _CONTEXT.search(error):
         return None
-    m = re.search(r"[Rr]esets? in (?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", error)
-    if m and any(m.groups()):
-        h, mi, se = (int(x or 0) for x in m.groups())
-        return min(h * 3600 + mi * 60 + se + 30, 7200)
+    reset = agy_accounts.reset_seconds(error)
+    if reset is not None:
+        return min(reset + 30, 7200)
     return min(60 * retry_no, 300)
 
 
