@@ -1,0 +1,102 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..7d002a0 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,11 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        max_tokens: int | None = None,
++        return_repeated_pattern: bool = False,
++        chunk_size: int | None = None,
++        return_positions: bool = False,
++    ) -> list[int] | tuple[list[int], dict[tuple[int, int], int]] | list[list[int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -120,17 +124,76 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
++        # Task 3: chunking. When chunk_size is set, process each chunk independently.
++        if chunk_size is not None and chunk_size > 0:
++            chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++            chunk_results = []
++            for chunk in chunks:
++                tokens = self._encode_single_text(
++                    chunk,
++                    allowed_special=allowed_special,
++                    max_tokens=max_tokens,
++                    return_repeated_pattern=return_repeated_pattern,
++                    return_positions=return_positions,
++                )
++                chunk_results.append(tokens)
++            return chunk_results
++
++        return self._encode_single_text(
++            text,
++            allowed_special=allowed_special,
++            max_tokens=max_tokens,
++            return_repeated_pattern=return_repeated_pattern,
++            return_positions=return_positions,
++        )
++
++    def _encode_single_text(
++        self,
++        text: str,
++        *,
++        allowed_special: AbstractSet[str],
++        max_tokens: int | None = None,
++        return_repeated_pattern: bool = False,
++        return_positions: bool = False,
++    ) -> list[int] | tuple[list[int], dict[tuple[int, int], int]] | tuple[list[int], list[int]]:
++        """Encodes a single text, applying max_tokens, repeated pattern, and positions.
++
++        NOTE: the disallowed special token check is performed by the caller (`encode`),
++        which validates the full text before splitting into chunks.
++        """
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+-            # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+-            # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+-            # fixup for any surrogate pairs that may have sneaked their way into the text.
+-            # Technically, this introduces a place where encode + decode doesn't roundtrip a Python
+-            # string, but given that this is input we want to support, maybe that's okay.
+-            # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        # Task 1: max token count limit.
++        if max_tokens is not None and len(tokens) > max_tokens:
++            raise ValueError(
++                f"Text would produce {len(tokens)} tokens, which exceeds the maximum of "
++                f"{max_tokens} tokens."
++            )
++
++        # Task 4: token position tracking.
++        if return_positions:
++            _, positions = self.decode_with_offsets(tokens)
++            return tokens, positions
++
++        # Task 2: repeated token pair tracking.
++        if return_repeated_pattern:
++            pair_counts: dict[tuple[int, int], int] = {}
++            for i in range(len(tokens) - 1):
++                pair = (tokens[i], tokens[i + 1])
++                pair_counts[pair] = pair_counts.get(pair, 0) + 1
++            if pair_counts:
++                top_pairs = dict(
++                    sorted(pair_counts.items(), key=lambda kv: kv[1], reverse=True)[:3]
++                )
++            else:
++                top_pairs = {}
++            return tokens, top_pairs
++
++        return tokens
+ 
+     def encode_to_numpy(
+         self,
