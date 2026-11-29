@@ -1,0 +1,158 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..36a3542 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -71,6 +71,32 @@ class BaseLoader:
+     #: .. versionadded:: 2.4
+     has_source_access = True
+ 
++    def _init_aliases(self) -> None:
++        self._aliases: t.Dict[str, str] = {}
++
++    def add_alias(self, alias: str, target: str) -> None:
++        """Create an alias for a template path, so the target template can
++        also be loaded via ``alias``.  Calling this again with the same
++        ``alias`` overwrites the previous mapping.
++        """
++        if not hasattr(self, "_aliases"):
++            self._init_aliases()
++        self._aliases[alias] = target
++
++    def remove_alias(self, alias: str) -> None:
++        """Remove a previously added alias.  Safe to call with an alias
++        that does not exist.
++        """
++        if hasattr(self, "_aliases"):
++            self._aliases.pop(alias, None)
++
++    def _resolve_alias(self, template: str) -> str:
++        """Resolve a template name to its alias target (one level only)."""
++        aliases = getattr(self, "_aliases", None)
++        if aliases is not None and template in aliases:
++            return aliases[template]
++        return template
++
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+@@ -91,6 +117,7 @@ class BaseLoader:
+         old state somewhere (for example in a closure).  If it returns `False`
+         the template will be reloaded.
+         """
++        template = self._resolve_alias(template)
+         if not self.has_source_access:
+             raise RuntimeError(
+                 f"{type(self).__name__} cannot provide access to the source"
+@@ -187,10 +214,12 @@ class FileSystemLoader(BaseLoader):
+         self.searchpath = [os.fspath(p) for p in searchpath]
+         self.encoding = encoding
+         self.followlinks = followlinks
++        self._init_aliases()
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
++        template = self._resolve_alias(template)
+         pieces = split_template_path(template)
+         for searchpath in self.searchpath:
+             filename = os.path.join(searchpath, *pieces)
+@@ -322,10 +351,12 @@ class PackageLoader(BaseLoader):
+             )
+ 
+         self._template_root = template_root
++        self._init_aliases()
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         p = os.path.join(self._template_root, *split_template_path(template))
+         up_to_date: t.Optional[t.Callable[[], bool]]
+ 
+@@ -403,10 +434,12 @@ class DictLoader(BaseLoader):
+ 
+     def __init__(self, mapping: t.Mapping[str, str]) -> None:
+         self.mapping = mapping
++        self._init_aliases()
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, None, t.Callable[[], bool]]:
++        template = self._resolve_alias(template)
+         if template in self.mapping:
+             source = self.mapping[template]
+             return source, None, lambda: source == self.mapping.get(template)
+@@ -446,10 +479,12 @@ class FunctionLoader(BaseLoader):
+         ],
+     ) -> None:
+         self.load_func = load_func
++        self._init_aliases()
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         rv = self.load_func(template)
+ 
+         if rv is None:
+@@ -481,6 +516,7 @@ class PrefixLoader(BaseLoader):
+     ) -> None:
+         self.mapping = mapping
+         self.delimiter = delimiter
++        self._init_aliases()
+ 
+     def get_loader(self, template: str) -> t.Tuple[BaseLoader, str]:
+         try:
+@@ -493,6 +529,7 @@ class PrefixLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         loader, name = self.get_loader(template)
+         try:
+             return loader.get_source(environment, name)
+@@ -508,6 +545,7 @@ class PrefixLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        name = self._resolve_alias(name)
+         loader, local_name = self.get_loader(name)
+         try:
+             return loader.load(environment, local_name, globals)
+@@ -540,10 +578,12 @@ class ChoiceLoader(BaseLoader):
+ 
+     def __init__(self, loaders: t.Sequence[BaseLoader]) -> None:
+         self.loaders = loaders
++        self._init_aliases()
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         for loader in self.loaders:
+             try:
+                 return loader.get_source(environment, template)
+@@ -558,6 +598,7 @@ class ChoiceLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        name = self._resolve_alias(name)
+         for loader in self.loaders:
+             try:
+                 return loader.load(environment, name, globals)
+@@ -614,6 +655,7 @@ class ModuleLoader(BaseLoader):
+         # loader that created it goes out of business.
+         self.module = mod
+         self.package_name = package_name
++        self._init_aliases()
+ 
+     @staticmethod
+     def get_template_key(name: str) -> str:
+@@ -630,6 +672,7 @@ class ModuleLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        name = self._resolve_alias(name)
+         key = self.get_template_key(name)
+         module = f"{self.package_name}.{key}"
+         mod = getattr(self.module, module, None)
