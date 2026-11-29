@@ -1,0 +1,211 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..b6d99fab 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
+ import inspect
++import json
++from typing import ClassVar
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -255,18 +257,44 @@ class Tool(Type):
+ 
+ 
+ class ToolCalls(Type):
++    # Recognized non-execution metadata fields that may be attached to a ToolCall.
++    METADATA_FIELDS: ClassVar[tuple[str, ...]] = ("note", "comment", "annotation", "tags", "priority", "meta")
++
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        # Optional non-execution metadata fields. These are never passed to the
++        # underlying Tool and do not affect validation or fingerprinting.
++        note: str | None = None
++        comment: str | None = None
++        annotation: str | None = None
++        tags: list[str] | None = None
++        priority: str | int | None = None
++        meta: dict[str, Any] | None = None
+ 
+     tool_calls: list[ToolCall]
+ 
+     @classmethod
+-    def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
++    def _comment_to_str(cls, comments: str | list[str] | None) -> str | None:
++        if comments is None:
++            return None
++        if isinstance(comments, str):
++            return comments
++        return "\n".join(str(c) for c in comments)
++
++    @classmethod
++    def from_dict_list(
++        cls,
++        tool_calls_dicts: list[dict[str, Any]],
++        comments: str | list[str] | None = None,
++    ) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+ 
+         Args:
+-            dict_list: A list of dictionaries, where each dictionary should have 'name' and 'args' keys.
++            tool_calls_dicts: A list of dictionaries, where each dictionary should have 'name' and 'args'
++                keys. Recognized metadata fields (note, comment, annotation, tags, priority, meta) may also
++                be present and will be stored as metadata rather than execution fields.
++            comments: Optional comment string or list of comment strings to attach to each parsed call.
+ 
+         Returns:
+             A ToolCalls instance.
+@@ -281,9 +309,76 @@ class ToolCalls(Type):
+             tool_calls = ToolCalls.from_dict_list(tool_calls_dict)
+             ```
+         """
+-        tool_calls = [cls.ToolCall(**item) for item in tool_calls_dicts]
++        comment_str = cls._comment_to_str(comments)
++        tool_calls = []
++        for item in tool_calls_dicts:
++            d = dict(item)
++            if comment_str is not None:
++                d["comment"] = comment_str
++            tool_calls.append(cls.ToolCall(**d))
+         return cls(tool_calls=tool_calls)
+ 
++    @classmethod
++    def from_string(cls, s: str) -> "ToolCalls":
++        """Parse a raw string containing JSON tool calls and optional Python ``#`` comments.
++
++        Python comments (lines starting with ``#``), whether on their own lines or inline after the JSON,
++        are combined and attached to the ``comment`` field of each parsed call. Python comments take
++        precedence over any explicit ``comment`` field.
++
++        Args:
++            s: Raw string input. The non-comment content must be valid JSON representing either a single
++                tool call dict or a list of tool call dicts.
++
++        Returns:
++            A ToolCalls instance.
++        """
++        comments: list[str] = []
++        cleaned_lines: list[str] = []
++        for line in s.split("\n"):
++            in_str = False
++            escaped = False
++            cut_idx = None
++            for i, ch in enumerate(line):
++                if escaped:
++                    escaped = False
++                    continue
++                if ch == "\\" and in_str:
++                    escaped = True
++                    continue
++                if ch == '"':
++                    in_str = not in_str
++                elif ch == "#" and not in_str:
++                    cut_idx = i
++                    break
++            if cut_idx is None:
++                cleaned_lines.append(line)
++                continue
++            content = line[:cut_idx]
++            comment_text = line[cut_idx + 1:].strip()
++            if content.strip() == "":
++                # Pure comment line: drop from JSON, capture the text.
++                if comment_text:
++                    comments.append(comment_text)
++            else:
++                # Inline comment: keep the JSON portion, capture the comment text.
++                if comment_text:
++                    comments.append(comment_text)
++                cleaned_lines.append(content)
++
++        cleaned = "\n".join(cleaned_lines)
++        data = json.loads(cleaned)
++
++        comment_str = "\n".join(comments) if comments else None
++
++        if isinstance(data, dict):
++            data = dict(data)
++            if comment_str is not None:
++                data["comment"] = comment_str  # Python comments override any explicit comment.
++            data = [data]
++
++        return cls.from_dict_list(data, comments=comment_str)
++
+     @classmethod
+     def description(cls) -> str:
+         return (
+@@ -291,24 +386,60 @@ class ToolCalls(Type):
+             "Arguments must be provided in JSON format."
+         )
+ 
+-    def format(self) -> list[dict[str, Any]]:
+-        # The tool_call field is compatible with OpenAI's tool calls schema.
++    def _execution_payload(self) -> list[dict[str, Any]]:
++        # Execution-relevant fields only (metadata is excluded).
+         return [
+             {
+-                "type": "tool_calls",
+-                "tool_calls": [
+-                    {
+-                        "type": "function",
+-                        "function": {
+-                            "name": tool_call.name,
+-                            "arguments": tool_call.args,
+-                        },
+-                    }
+-                    for tool_call in self.tool_calls
+-                ],
++                "type": "function",
++                "function": {
++                    "name": tool_call.name,
++                    "arguments": tool_call.args,
++                },
+             }
++            for tool_call in self.tool_calls
+         ]
+ 
++    @classmethod
++    def _call_has_metadata(cls, tool_call: "ToolCalls.ToolCall") -> bool:
++        return any(getattr(tool_call, field) is not None for field in cls.METADATA_FIELDS)
++
++    def format(self):
++        """Return the execution payload, excluding all metadata fields.
++
++        If any call carries metadata, the payload is wrapped in a list to match the OpenAI-compatible
++        structure: ``[{"type": "tool_calls", "tool_calls": [...]}]``. Otherwise a plain
++        ``{"tool_calls": [...]}`` dict is returned.
++        """
++        payload = self._execution_payload()
++        if any(self._call_has_metadata(tc) for tc in self.tool_calls):
++            return [{"type": "tool_calls", "tool_calls": payload}]
++        return {"tool_calls": payload}
++
++    def format_with_metadata(self) -> list[dict[str, Any]]:
++        """Return the payload including metadata, for debugging/inspection.
++
++        Always wrapped in a list: ``[{"type": "tool_calls", "tool_calls": [...]}]``. Metadata fields are
++        included as siblings of ``type``/``function`` in each call item.
++        """
++        items = []
++        for tool_call in self.tool_calls:
++            item = {
++                "type": "function",
++                "function": {
++                    "name": tool_call.name,
++                    "arguments": tool_call.args,
++                },
++            }
++            for field in self.METADATA_FIELDS:
++                value = getattr(tool_call, field)
++                if value is not None:
++                    item[field] = value
++            items.append(item)
++        return [{"type": "tool_calls", "tool_calls": items}]
++
++    def __repr__(self):
++        return f"ToolCalls(tool_calls={self.tool_calls!r})"
++
+ 
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""

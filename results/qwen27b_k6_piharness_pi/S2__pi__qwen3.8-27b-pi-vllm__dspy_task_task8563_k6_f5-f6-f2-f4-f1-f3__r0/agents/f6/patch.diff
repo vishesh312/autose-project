@@ -1,0 +1,73 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..22f09377 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,10 @@
+ import asyncio
+ import inspect
++import json
++import re
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -261,6 +264,32 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        """Validate and normalize input for ToolCalls.
++
++        In addition to accepting a dict/list or a JSON-parsable string, this also
++        handles LM outputs that wrap JSON in a markdown code fence (e.g. ```json ... ```).
++        When a fenced block is found, its inner content is extracted, trimmed, and
++        attempted to be parsed as JSON. If that parsing fails, the original string is
++        left unchanged so that this behavior is non-breaking.
++        """
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            extracted = _extract_fenced_block(data)
++            if extracted is not None:
++                try:
++                    return json.loads(extracted)
++                except (json.JSONDecodeError, ValueError):
++                    # Fall back to the original string handling (non-breaking).
++                    return data
++            return data
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -310,6 +339,24 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++_FENCED_BLOCK_PATTERN = re.compile(r"```[a-zA-Z0-9_+-]*[ \t]*\n?(.*?)```", re.DOTALL)
++
++
++def _extract_fenced_block(text: str) -> str | None:
++    """Extract the content of the first markdown code fence in `text`.
++
++    Accepts an optional language tag (e.g. ```json, ```JSON, or no tag). Returns the
++    trimmed content between the first opening fence and its closing fence, or ``None``
++    if no fenced block is found.
++    """
++    if "```" not in text:
++        return None
++    match = _FENCED_BLOCK_PATTERN.search(text)
++    if not match:
++        return None
++    return match.group(1).strip()
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 

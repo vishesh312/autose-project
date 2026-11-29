@@ -1,0 +1,96 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..c45a716a 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -116,6 +116,8 @@ class Tool(Type):
+         self.has_kwargs = any(param.kind == param.VAR_KEYWORD for param in sig.parameters.values())
+ 
+     def _validate_and_parse_args(self, **kwargs):
++        # Coerce common LM-emitted string values to proper Python types before validation.
++        kwargs = coerce_args(kwargs, schema=self.args)
+         # Validate the args value comply to the json schema.
+         for k, v in kwargs.items():
+             if k not in self.args:
+@@ -310,6 +312,82 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++# Unit suffixes for durations -> seconds, sizes -> bytes (decimal units: 1KB = 1000 bytes).
++_DURATION_UNITS = {"ms": 1e-3, "s": 1.0, "m": 60.0, "h": 3600.0}
++_SIZE_UNITS = {"KB": 1000, "MB": 1000**2, "GB": 1000**3}
++
++
++def coerce_args(kwargs: dict[str, Any], schema: dict[str, Any] | None) -> dict[str, Any]:
++    """Coerce string argument values to proper Python types before schema validation.
++
++    Only scalar string values are considered, and only when the target field's JSON schema
++    type is compatible. If coercion fails for any value, the original value is kept so that
++    downstream validation produces a clear error message.
++    """
++    if schema is None:
++        return kwargs
++
++    coerced = dict(kwargs)
++    for k, v in coerced.items():
++        if not isinstance(v, str):
++            continue
++        field_schema = schema.get(k)
++        if not isinstance(field_schema, dict):
++            continue
++        coerced[k] = _coerce_scalar(v, field_schema)
++    return coerced
++
++
++def _coerce_scalar(value: str, field_schema: dict) -> Any:
++    """Coerce a single string value based on its field schema. Returns original on failure."""
++    value = value.strip()
++    schema_type = field_schema.get("type")
++    schema_format = field_schema.get("format")
++
++    # Boolean coercion.
++    if schema_type == "boolean":
++        if value.lower() == "true":
++            return True
++        if value.lower() == "false":
++            return False
++        return value
++
++    # Numeric (or explicit unit format) coercion.
++    if schema_type in ("integer", "number") or schema_format in ("duration", "bytes"):
++        # Duration / size unit suffixes take precedence.
++        for units, result_type in ((_DURATION_UNITS, float), (_SIZE_UNITS, int)):
++            for suffix, factor in units.items():
++                if value.endswith(suffix):
++                    numeric_part = value[: -len(suffix)].strip()
++                    if numeric_part and _is_float_string(numeric_part):
++                        number = float(numeric_part)
++                        return number * factor if result_type is float else int(number * factor)
++        # Plain numeric coercion. Prefer int if exact; else float.
++        if value:
++            if _is_int_string(value):
++                return int(value)
++            if _is_float_string(value):
++                return float(value)
++
++    return value
++
++
++def _is_int_string(value: str) -> bool:
++    try:
++        int(value)
++        return True
++    except ValueError:
++        return False
++
++
++def _is_float_string(value: str) -> bool:
++    try:
++        float(value)
++        return True
++    except ValueError:
++        return False
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 
