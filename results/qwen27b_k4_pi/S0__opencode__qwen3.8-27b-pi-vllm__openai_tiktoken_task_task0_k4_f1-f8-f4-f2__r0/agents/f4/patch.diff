@@ -1,0 +1,48 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..73e37f5 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,8 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -97,9 +98,15 @@ class Encoding:
+         - Setting `allowed_special` to "all" will cause this function to treat all text
+           corresponding to special tokens to be encoded as special tokens.
+ 
++        The `chunk_size` parameter, if set, will split the input text into chunks of the given
++        number of characters before encoding. The result will be a list of lists of tokens,
++        with each inner list corresponding to a chunk of the input text.
++
+         ```
+         >>> enc.encode("hello world")
+         [31373, 995]
++        >>> enc.encode("hello world", chunk_size=5)
++        [[31373], [11, 995]]
+         >>> enc.encode("<|endoftext|>", allowed_special={"<|endoftext|>"})
+         [50256]
+         >>> enc.encode("<|endoftext|>", allowed_special="all")
+@@ -120,6 +127,17 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
++        # Handle chunking: split the text into chunks and encode each separately.
++        if chunk_size is not None:
++            if chunk_size <= 0:
++                raise ValueError(f"chunk_size must be positive, got {chunk_size}")
++            chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++            return [self._encode_chunk(chunk, allowed_special) for chunk in chunks]
++
++        return self._encode_chunk(text, allowed_special)
++
++    def _encode_chunk(self, text: str, allowed_special: AbstractSet[str]) -> list[int]:
++        """Encodes a single chunk of text, handling surrogate pair fixups."""
+         try:
+             return self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
