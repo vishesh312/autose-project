@@ -1,0 +1,16 @@
+
+
+Both tasks' PR text and the code confirm all changes are contained in `dspy/adapters/types/tool.py`: `ToolCalls`/`ToolCall` are defined only there (line 257-285), `validate_input` exists as a pattern in sibling types (`code.py:88`, `image.py:40`, `audio.py:45`) but not in `ToolCalls`, and `ToolCalls` is already exported in all `__init__.py` glue files, so no registration changes are needed.
+
+```json
+{
+  "tasks": [
+    {"id": "f1", "files": [
+      {"path": "dspy/adapters/types/tool.py", "functions": ["ToolCalls.validate_input", "ToolCalls.from_dict_list"], "confidence": "high"}
+    ]},
+    {"id": "f4", "files": [
+      {"path": "dspy/adapters/types/tool.py", "functions": ["ToolCalls.ToolCall.__init__", "ToolCalls.ToolCall", "ToolCalls.from_dict_list", "_canonicalize_args"], "confidence": "high"}
+    ]}
+  ]
+}
+```
