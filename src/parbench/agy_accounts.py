@@ -10,6 +10,10 @@ The user asked (2026-11-23) to cycle through their own 3 accounts. Policy: every
 account that is not marked exhausted; on a quota error (429 / RESOURCE_EXHAUSTED) that account is marked
 exhausted (a file under ~/.parbench/agy_exhausted/, so all parbench processes see it) and the agent moves to the next
 one. Accounts are identified by their 1-based position in the list (never by email).
+
+Quota marks are per model pool: Antigravity has separate "Gemini" and "Claude and GPT" quotas per account
+(antigravity.google/docs/models), so an account used up on GPT-OSS can still run Gemini. A sign-in failure marks
+the account for every pool.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import os
 import re
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 import yaml
@@ -25,8 +30,13 @@ import yaml
 from .config import ROOT
 
 CONFIG = ROOT / "configs" / "agy_accounts.yaml"
-QUOTA = re.compile(r"RESOURCE_EXHAUSTED|quota reached|\b429\b", re.I)  # per-account; 503 "No capacity" is not
-NOT_SIGNED_IN = re.compile(r"Authentication required|authentication failed|not logged into Antigravity|Please sign in", re.I)
+# Real texts (agy 1.5.x): 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. ... Resets in 4h57m22s.' and, on a
+# profile without a login, 'Authentication required' / 'authentication failed or timed out'. A bare "429" is not
+# matched: the stderr tail checked on a crash can hold unrelated numbers. 503 "No capacity" is global, not per account.
+QUOTA = re.compile(r"RESOURCE_EXHAUSTED|quota reached|(?:code|HTTP) 429", re.I)
+NOT_SIGNED_IN = re.compile(r"Authentication required|authentication failed|Authentication expired|not logged in"
+                           r"|Please sign in", re.I)
+RESETS = re.compile(r"resets? in (?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", re.I)
 DEFAULT_EXHAUSTED_S = 30 * 60
 STATE = Path.home() / ".parbench" / "agy_exhausted"  # one file per profile: unix time it is usable again
 
@@ -56,56 +66,77 @@ def _signed_in(p: Path) -> bool:
                                            str(kc)], capture_output=True, timeout=30).returncode == 0
 
 
-def _mark(p: Path) -> Path:
-    return STATE / str(p.resolve()).strip("/").replace("/", "_")
+def quota_pool(model: str) -> str:
+    """Antigravity's quota pool for a model id: "gemini" or "other" (Claude and GPT models share one pool)."""
+    return "gemini" if model.lower().startswith("gemini") else "other"
 
 
-def _until(p: Path) -> float:
+def reset_seconds(error: str | None) -> int | None:
+    """Seconds from an agy 'Resets in 1d2h3m4s' text (any part optional), or None if there is none."""
+    m = RESETS.search(error or "")
+    if not m or not any(m.groups()):
+        return None
+    d, h, mi, s = (int(x or 0) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + s
+
+
+def _mark(p: Path, pool: str) -> Path:
+    return STATE / (str(p.resolve()).strip("/").replace("/", "_") + ("" if pool == "gemini" else f"__{pool}"))
+
+
+def _read(mark: Path) -> float:
     try:
-        return float(_mark(p).read_text())
+        return float(mark.read_text())
     except (OSError, ValueError):
         return 0.0
 
 
-def pick(exclude: int | None = None) -> int:
-    """First account not marked exhausted (skipping `exclude`); if all are, the one that frees up first.
+def _until(p: Path, pool: str = "gemini") -> float:
+    """Unix time account `p` is usable again for `pool` (0 = now); a sign-in mark counts for every pool."""
+    return max(_read(_mark(p, pool)), _read(_mark(p, "login")))
+
+
+def pick(exclude: int | None = None, pool: str = "gemini") -> int:
+    """First account not marked exhausted for `pool` (skipping `exclude`); if all are, the one that frees up first.
     Profiles without a login (scripts/agy_login_account.sh) are skipped: agy -p would wait 60 s for a sign-in."""
     ps, now = profiles(), time.time()
     order = [i for i in range(len(ps)) if i != exclude and _signed_in(ps[i])]
     order = order or [0]
-    free = [i for i in order if _until(ps[i]) <= now]
-    return free[0] if free else min(order, key=lambda i: _until(ps[i]))
+    free = [i for i in order if _until(ps[i], pool) <= now]
+    return free[0] if free else min(order, key=lambda i: _until(ps[i], pool))
 
 
-def mark_exhausted(idx: int, seconds: int | None) -> None:
-    mark = _mark(profiles()[idx])
+def mark_exhausted(idx: int, seconds: int | None, pool: str = "gemini") -> None:
+    """Mark account `idx` unusable for `pool` for `seconds`. Never shortens an existing mark. Safe across processes
+    and threads (unique temp file, atomic rename); a concurrent writer can at worst keep the shorter of two marks."""
+    mark = _mark(profiles()[idx], pool)
     STATE.mkdir(parents=True, exist_ok=True)
-    tmp = mark.with_name(f"{mark.name}.{os.getpid()}")
-    tmp.write_text(str(time.time() + (seconds or DEFAULT_EXHAUSTED_S)))
+    until = max(time.time() + (seconds or DEFAULT_EXHAUSTED_S), _read(mark))
+    tmp = mark.with_name(f"{mark.name}.{os.getpid()}.{uuid.uuid4().hex}")
+    tmp.write_text(str(until))
     os.replace(tmp, mark)
 
 
-def on_error(idx: int, error: str | None) -> int | None:
+def on_error(idx: int, error: str | None, pool: str = "gemini") -> int | None:
     """After a quota or sign-in error on account `idx`: mark it, return a free other account (None = stay+wait)."""
     ps = profiles()
     if not error or len(ps) < 2 or idx >= len(ps):
         return None
     if QUOTA.search(error):
-        m = re.search(r"resets? in (?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", error, re.I)
-        h, mi, s = (int(x or 0) for x in (m.groups() if m else (0, 0, 0)))
-        mark_exhausted(idx, h * 3600 + mi * 60 + s or None)
+        mark_exhausted(idx, reset_seconds(error), pool)
     elif NOT_SIGNED_IN.search(error):
-        mark_exhausted(idx, 24 * 3600)
+        mark_exhausted(idx, 24 * 3600, "login")
     else:
         return None
-    new = pick(exclude=idx)
-    return new if _until(ps[new]) <= time.time() else None
+    new = pick(exclude=idx, pool=pool)
+    return new if _until(ps[new], pool) <= time.time() else None
 
 
-def env_for(idx: int) -> dict[str, str]:
+def env_for(idx: int, pool: str = "gemini") -> dict[str, str]:
     """Env for an agy process on account `idx`: HOME=<profile> (nothing for your normal HOME)."""
     p = profiles()[idx]
-    env = {"PARBENCH_AGY_ACCOUNT": str(idx + 1)}  # 1-based, as in the config file and the login script
+    env = {"PARBENCH_AGY_ACCOUNT": str(idx + 1),  # 1-based, as in the config file and the login script
+           "PARBENCH_AGY_POOL": pool}  # read back by AgyHarness.switch_account
     if p.resolve() == Path.home().resolve():
         return env
     kc = _keychain(p)
