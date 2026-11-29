@@ -1,0 +1,250 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..626aad3 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -2,12 +2,14 @@ from __future__ import annotations
+ 
+ import functools
+ from concurrent.futures import ThreadPoolExecutor
+-from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence
++from typing import TYPE_CHECKING, AbstractSet, Callable, Collection, Literal, NoReturn, Sequence
+ 
+ import regex
+ 
+ from tiktoken import _tiktoken
+ 
++Validator = Callable[[list[int]], str | None]
++
+ if TYPE_CHECKING:
+     import numpy as np
+     import numpy.typing as npt
+@@ -60,7 +62,9 @@ class Encoding:
+     # Encoding
+     # ====================
+ 
+-    def encode_ordinary(self, text: str) -> list[int]:
++    def encode_ordinary(
++        self, text: str, *, validators: Sequence[Validator] = ()
++    ) -> list[int]:
+         """Encodes a string into tokens, ignoring special tokens.
+ 
+         This is equivalent to `encode(text, disallowed_special=())` (but slightly faster).
+@@ -70,11 +74,14 @@ class Encoding:
+         [31373, 995]
+         """
+         try:
+-            return self._core_bpe.encode_ordinary(text)
++            tokens = self._core_bpe.encode_ordinary(text)
+         except UnicodeEncodeError:
+             # See comment in encode
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode_ordinary(text)
++            tokens = self._core_bpe.encode_ordinary(text)
++
++        _validate_tokens(tokens, validators)
++        return tokens
+ 
+     def encode(
+         self,
+@@ -82,9 +89,34 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
++        validators: Sequence[Validator] = (),
++        max_tokens: int | None = None,
+     ) -> list[int]:
++        return_positions: bool = False,
++    ) -> list[int] | tuple[list[int], list[int]]:
++        chunk_size: int | None = None,
++    ) -> list[int] | list[list[int]]:
++        """Encodes a string into tokens.
++
++        If `return_positions` is set to True, the function returns a tuple of
++        (tokens, positions), where positions[i] is the starting character index
++        in `text` of the i-th token. Otherwise, it returns just the list of tokens.
++        If `max_tokens` is provided, a ValueError is raised if the text encodes
++        to more than `max_tokens` tokens.
++        return_repeated_pattern: bool = False,
++    ) -> list[int] | tuple[list[int], dict[tuple[int, int], int]]:
++        """Encodes a string into tokens.
++
++        If `return_repeated_pattern` is True, returns a tuple of the encoded tokens and
++        a dictionary of the top 3 most frequent adjacent token pairs and their counts.
++        analyze_frequency: bool = False,
++    ) -> list[int] | tuple[list[int], dict[int, int]]:
+         """Encodes a string into tokens.
+ 
++        If `analyze_frequency` is True, returns a tuple of the token list and a
++        dictionary mapping each token id to its number of occurrences in the
++        encoded result.
++
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+         such as fill-in-the-middle. So we want to be careful about accidentally encoding special
+         tokens, since they can be used to trick a model into doing something we don't want it to do.
+@@ -109,7 +141,19 @@ class Encoding:
+         >>> enc.encode("<|endoftext|>", disallowed_special=())
+         [27, 91, 437, 1659, 5239, 91, 29]
+         ```
++
++        If `chunk_size` is set, the text is split into chunks of at most `chunk_size`
++        characters and each chunk is encoded independently. In that case, a list of token
++        lists (one per chunk) is returned instead of a single list of tokens.
+         """
++        if chunk_size is not None:
++            if chunk_size <= 0:
++                raise ValueError("chunk_size must be a positive integer")
++            chunks = [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
++            return [
++                self.encode(chunk, allowed_special=allowed_special, disallowed_special=disallowed_special)
++                for chunk in chunks
++            ]
+         if allowed_special == "all":
+             allowed_special = self.special_tokens_set
+         if disallowed_special == "all":
+@@ -121,7 +165,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +174,42 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        _validate_tokens(tokens, validators)
++        return tokens
++        if not return_positions:
++            return tokens
++
++        positions: list[int] = []
++        offset = 0
++        for token_bytes in self.decode_tokens_bytes(tokens):
++            positions.append(offset)
++            offset += sum(1 for c in token_bytes if not 0x80 <= c < 0xC0)
++        return tokens, positions
++        if max_tokens is not None and len(tokens) > max_tokens:
++            raise ValueError(
++                f"Text encodes to {len(tokens)} tokens, which exceeds the maximum "
++                f"token limit of {max_tokens}."
++            )
++        return tokens
++        if not return_repeated_pattern:
++            return tokens
++
++        pair_counts: dict[tuple[int, int], int] = {}
++        for token1, token2 in zip(tokens, tokens[1:]):
++            pair = (token1, token2)
++            pair_counts[pair] = pair_counts.get(pair, 0) + 1
++        top_pairs = dict(
++            sorted(pair_counts.items(), key=lambda item: item[1], reverse=True)[:3]
++        )
++        return tokens, top_pairs
++        if analyze_frequency:
++            frequencies: dict[int, int] = {}
++            for token in tokens:
++                frequencies[token] = frequencies.get(token, 0) + 1
++            return tokens, frequencies
++        return tokens
+ 
+     def encode_to_numpy(
+         self,
+@@ -138,6 +217,7 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
++        validators: Sequence[Validator] = (),
+     ) -> npt.NDArray[np.uint32]:
+         """Encodes a string into tokens, returning a numpy array.
+ 
+@@ -156,9 +236,14 @@ class Encoding:
+         import numpy as np
+ 
+         buffer = self._core_bpe.encode_to_tiktoken_buffer(text, self.special_tokens_set)
+-        return np.frombuffer(buffer, dtype=np.uint32)
++        tokens = np.frombuffer(buffer, dtype=np.uint32)
++        if validators:
++            _validate_tokens(tokens.tolist(), validators)
++        return tokens
+ 
+-    def encode_ordinary_batch(self, text: list[str], *, num_threads: int = 8) -> list[list[int]]:
++    def encode_ordinary_batch(
++        self, text: list[str], *, num_threads: int = 8, validators: Sequence[Validator] = ()
++    ) -> list[list[int]]:
+         """Encodes a list of strings into tokens, in parallel, ignoring special tokens.
+ 
+         This is equivalent to `encode_batch(text, disallowed_special=())` (but slightly faster).
+@@ -168,7 +253,7 @@ class Encoding:
+         [[31373, 995], [11274, 16390, 995]]
+         ```
+         """
+-        encoder = functools.partial(self.encode_ordinary)
++        encoder = functools.partial(self.encode_ordinary, validators=validators)
+         with ThreadPoolExecutor(num_threads) as e:
+             return list(e.map(encoder, text))
+ 
+@@ -179,6 +264,7 @@ class Encoding:
+         num_threads: int = 8,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
++        validators: Sequence[Validator] = (),
+     ) -> list[list[int]]:
+         """Encodes a list of strings into tokens, in parallel.
+ 
+@@ -197,7 +283,10 @@ class Encoding:
+             disallowed_special = frozenset(disallowed_special)
+ 
+         encoder = functools.partial(
+-            self.encode, allowed_special=allowed_special, disallowed_special=disallowed_special
++            self.encode,
++            allowed_special=allowed_special,
++            disallowed_special=disallowed_special,
++            validators=validators,
+         )
+         with ThreadPoolExecutor(num_threads) as e:
+             return list(e.map(encoder, text))
+@@ -208,6 +297,7 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
++        validators: Sequence[Validator] = (),
+     ) -> tuple[list[int], list[list[int]]]:
+         """Encodes a string into stable tokens and possible completion sequences.
+ 
+@@ -237,7 +327,9 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
+-        return self._core_bpe.encode_with_unstable(text, allowed_special)
++        stable_tokens, completions = self._core_bpe.encode_with_unstable(text, allowed_special)
++        _validate_tokens(stable_tokens, validators)
++        return stable_tokens, completions
+ 
+     def encode_single_token(self, text_or_bytes: str | bytes) -> int:
+         """Encodes text corresponding to a single token to its token value.
+@@ -428,6 +520,20 @@ def _special_token_regex(tokens: frozenset[str]) -> "regex.Pattern[str]":
+     return regex.compile(f"({inner})")
+ 
+ 
++def _validate_tokens(tokens: list[int], validators: Sequence[Validator]) -> None:
++    """Runs the given validators over the encoded tokens, raising ValueError on failure.
++
++    Each validator receives the encoded token sequence. If a validator returns a non-None
++    value, a ValueError is raised with that value as the message (converted to str).
++    Validators that raise an exception propagate it unchanged.
++    """
++    if not validators:
++        return
++    for validator in validators:
++        if (message := validator(tokens)) is not None:
++            raise ValueError(str(message))
++
++
+ def raise_disallowed_special_token(token: str) -> NoReturn:
+     raise ValueError(
+         f"Encountered text corresponding to disallowed special token {token!r}.\n"
