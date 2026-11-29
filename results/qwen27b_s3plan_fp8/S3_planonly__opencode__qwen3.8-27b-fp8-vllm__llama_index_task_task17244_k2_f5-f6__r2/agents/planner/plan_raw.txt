@@ -1,0 +1,16 @@
+
+
+Both tasks modify the same file, and I verified the `ImageBlock` class structure (line 51), the inline MIME guessing inside `image_to_base64` (lines 78-80), and that `ImageBlock` is not re-exported elsewhere in the llms package.
+
+```json
+{
+  "tasks": [
+    {"id": "f5", "files": [
+      {"path": "llama-index-core/llama_index/core/base/llms/types.py", "functions": ["ImageBlock", "ImageBlock.get_image_mimetype", "ImageBlock.image_to_base64"], "confidence": "high"}
+    ]},
+    {"id": "f6", "files": [
+      {"path": "llama-index-core/llama_index/core/base/llms/types.py", "functions": ["ImageBlock", "ImageBlock.image_to_base64"], "confidence": "high"}
+    ]}
+  ]
+}
+```
