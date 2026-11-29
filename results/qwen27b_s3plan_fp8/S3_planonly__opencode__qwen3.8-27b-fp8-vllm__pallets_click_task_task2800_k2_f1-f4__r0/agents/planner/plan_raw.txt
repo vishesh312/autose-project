@@ -1,0 +1,45 @@
+
+
+I've reviewed the relevant code. Both tasks are on the Click codebase (v8.2.0.dev):
+
+- **f1**: The leak is in `_resolve_context` (`src/click/shell_completion.py:532`), which creates contexts via `make_context` (lines 547, 560, 571) without entering them as context managers, so `Context.__exit__`/`Context.close` (core.py:473, 605) never run. The normal invocation path already uses `with self.make_context(...)` (core.py:1328).
+- **f4**: Adds `cleanup_timeout` to `Context.__init__` (core.py:265) with validation, and wraps cleanup in `Context.close` (core.py:605); shell completion cleanup flows through `_resolve_context`.
+
+No new public symbols or exports are needed, so `__init__.py` glue is not required.
+
+```json
+{
+  "tasks": [
+    {
+      "id": "f1",
+      "files": [
+        {
+          "path": "src/click/shell_completion.py",
+          "functions": ["_resolve_context"],
+          "confidence": "high"
+        },
+        {
+          "path": "src/click/core.py",
+          "functions": ["Context.close", "Context.__exit__"],
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "id": "f4",
+      "files": [
+        {
+          "path": "src/click/core.py",
+          "functions": ["Context.__init__", "Context.close"],
+          "confidence": "high"
+        },
+        {
+          "path": "src/click/shell_completion.py",
+          "functions": ["_resolve_context"],
+          "confidence": "high"
+        }
+      ]
+    }
+  ]
+}
+```
