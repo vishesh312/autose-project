@@ -1,0 +1,16 @@
+
+
+Both tasks are confirmed to only touch `outlines/types/__init__.py`: module-level `Regex(...)` definitions (e.g. `whitespace = Regex(r"\s")` at line 49) auto-export from `outlines.types`; no `__all__` or other glue file needs changes (`outlines/__init__.py:27` only imports `regex, json_schema, cfg`). The `Regex` class with `matches()` exists at `outlines/types/dsl.py:227/148`, so no DSL changes are needed.
+
+```json
+{
+  "tasks": [
+    {"id": "f1", "files": [
+      {"path": "outlines/types/__init__.py", "functions": ["hex_str", "uuid4", "ipv4"], "confidence": "high"}
+    ]},
+    {"id": "f3", "files": [
+      {"path": "outlines/types/__init__.py", "functions": ["octal_str"], "confidence": "high"}
+    ]}
+  ]
+}
+```
