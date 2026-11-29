@@ -1,0 +1,6 @@
+| strategy | harness | model | k | n | task pass (95% CI) | bundle succ | retention | conflict | $/solved | tokens (med) | wall s (med) | parallelism | nudges |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S0 | pi | qwen3.8-27b-pi-vllm | 6 | 1 | 0.83 (0.44-0.97) | 0.00 | 1.00 |  | 0.002 | 72,245 | 171 | 1.00 | 0 |
+| S1 | pi | qwen3.8-27b-pi-vllm | 6 | 1 | 0.83 (0.44-0.97) | 0.00 | 1.00 |  | 0.001 | 65,736 | 193 | 1.00 | 0 |
+
+Token source (docs/metrics_tokens.md): proxy 2 runs
