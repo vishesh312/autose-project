@@ -1,0 +1,41 @@
+
+
+Both tasks are confirmed to touch only `src/jinja2/ext.py`: f5 adds validation methods to the existing `InternationalizationExtension` (parse, `_parse_block`, `_make_node` all live there at ext.py:245-571), and f8 adds a new `ConditionalI18nExtension` class plus module-level alias in the same file. All needed AST nodes (`If`, `Mod`, `MarkSafeIfAutoescape`, `Keyword`), exceptions, and parser methods already exist; `__init__.py` doesn't export extensions, so no glue changes are required.
+
+```json
+{
+  "tasks": [
+    {
+      "id": "f5",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "InternationalizationExtension.parse",
+            "InternationalizationExtension._validate_trans_variables",
+            "InternationalizationExtension._validate_trans_expression"
+          ],
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "id": "f8",
+      "files": [
+        {
+          "path": "src/jinja2/ext.py",
+          "functions": [
+            "ConditionalI18nExtension",
+            "ConditionalI18nExtension.parse",
+            "ConditionalI18nExtension._parse_block",
+            "ConditionalI18nExtension._trim_whitespace",
+            "ConditionalI18nExtension._make_conditional_node",
+            "conditional_i18n"
+          ],
+          "confidence": "high"
+        }
+      ]
+    }
+  ]
+}
+```
