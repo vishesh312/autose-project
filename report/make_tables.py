@@ -128,6 +128,7 @@ SETUPS = {  # key: (label, {strategy label -> experiment dir})
     "ocpi3": ("OpenCode + pi-LoRA", {s: "qwen27b_k3_pi" for s in ("S0", "S1", "S2")}),
     "ocpi4": ("OpenCode + pi-LoRA", {s: "qwen27b_k4_pi" for s in ("S0", "S1", "S2")}),
     "pipi3": ("pi + pi-LoRA", {s: "qwen27b_k3_piharness_pi" for s in ("S0", "S1", "S2")}),
+    "pipi6": ("pi + pi-LoRA", {s: "qwen27b_k6_piharness_pi" for s in ("S0", "S1", "S2")}),  # in progress
 }
 _cache: dict[str, list] = {}
 
@@ -167,12 +168,13 @@ t += [r"\bottomrule", r"\end{tabular}"]
 # ---- Table: scaling with k (S0/S1/S2) for both harnesses on the pi model
 t = [r"\begin{tabular}{@{}llrrrrr@{}}", r"\toprule",
      r"Harness & $k$ & Strat. & Tasks & Bund. & Tok (M) & Wall \\", r"\midrule"]
-for hk, (lab, ks) in (("oc", ("OpenCode", (2, 3, 4))), ("pi", ("pi", (2, 3)))):
+K6N = min(A[("pipi6", s)]["n"] for s in ("S0", "S1", "S2"))
+for hk, (lab, ks) in (("oc", ("OpenCode", (2, 3, 4))), ("pi", ("pi", (2, 3, 6) if K6N else (2, 3)))):
     for i, k in enumerate(ks):
         for j, sname in enumerate(("S0", "S1", "S2")):
             a = A[(f"{hk}pi{k}", sname)]
             first = lab if (i == 0 and j == 0) else ""
-            kk = str(k) if j == 0 else ""
+            kk = (f"{k}$^*$" if k == 6 else str(k)) if j == 0 else ""
             t.append(f"{first} & {kk} & {sname} & {frac(a['ok'], a['tasks'])} & {frac(a['bun'], a['n'])} & "
                      f"{M(a['tok'])} & {mins(a['wall'])} \\\\")
         if k != ks[-1]:
@@ -181,6 +183,7 @@ for hk, (lab, ks) in (("oc", ("OpenCode", (2, 3, 4))), ("pi", ("pi", (2, 3)))):
             t.append(r"\midrule")
 t += [r"\bottomrule", r"\end{tabular}"]
 (OUT / "tab_k.tex").write_text("\n".join(t) + "\n")
+mac.append(f"\\newcommand{{\\ksixN}}{{{K6N}}}")
 
 # ---- Table: S2 merge stage
 t = [r"\begin{tabular}{@{}lrrrrrrrrr@{}}", r"\toprule",
@@ -236,7 +239,7 @@ macro("lostOwn", merge_tot["own"]); macro("mergePairs", merge_tot["pairs"]); mac
 NM = {"S0": "Zero", "S1": "One", "S2": "Two", "S3": "Three", "S3@oracle": "Oracle", "S4": "Four",
       "S4@harness_native_encourage": "Enc"}
 SK = {"ocpi2": "OcPiTwo", "ocfp2": "OcFpTwo", "pipi2": "PiPiTwo", "ocpi3": "OcPiThree", "ocpi4": "OcPiFour",
-      "pipi3": "PiPiThree"}
+      "pipi3": "PiPiThree", "pipi6": "PiPiSix"}
 for (s, strat), a in A.items():
     if not a["n"]:
         continue
@@ -362,7 +365,7 @@ macro("ktwoTasks", sum(len(fs) for fs in pairs.values()))
 # ---- nudges / timeouts / totals across all Qwen3.8-27B runs
 qexps = ["qwen27b_core_pi", "qwen27b_core_fp8", "qwen27b_piharness_pi", "qwen27b_k3_pi", "qwen27b_k4_pi",
          "qwen27b_k3_piharness_pi", "qwen27b_s4enc_pi", "qwen27b_s4enc_fp8", "qwen27b_s3plan_pi",
-         "qwen27b_s3plan_fp8", "qwen27b_s3v2_pi"]
+         "qwen27b_s3plan_fp8", "qwen27b_s3v2_pi", "qwen27b_k6_piharness_pi"]
 allq = [x for e in qexps for x in exp_runs(e)]
 macro("qRuns", len(allq))
 macro("qAgents", sum(len(x["raw"]["agents"]) for x in allq))
@@ -509,7 +512,8 @@ EXPS = [("qwen27b_core_pi", "OpenCode", "pi-LoRA"), ("qwen27b_core_fp8", "OpenCo
         ("qwen27b_s3plan_pi", "OpenCode", "pi-LoRA"), ("qwen27b_s3plan_fp8", "OpenCode", "FP8 base"),
         ("qwen27b_s3v2_pi", "OpenCode", "pi-LoRA"), ("qwen27b_k3_pi", "OpenCode", "pi-LoRA"),
         ("qwen27b_k4_pi", "OpenCode", "pi-LoRA"), ("qwen27b_piharness_pi", "pi", "pi-LoRA"),
-        ("qwen27b_k3_piharness_pi", "pi", "pi-LoRA"), ("qwen27b_pi_click", "OpenCode", "pi-LoRA"),
+        ("qwen27b_k3_piharness_pi", "pi", "pi-LoRA"), ("qwen27b_k6_piharness_pi", "pi", "pi-LoRA"),
+        ("qwen27b_pi_click", "OpenCode", "pi-LoRA"),
         ("qwen27b_fp8_click", "OpenCode", "FP8 base"), ("core_agy", "agy", "Gemini / GPT-OSS"),
         ("core_opencode_vllm", "OpenCode", "Qwen2.5-7B"), ("core_opencode_vllm_sm", "OpenCode", "Qwen2.5-7B")]
 t = [r"\begin{tabular}{@{}lllrlr@{}}", r"\toprule", r"\texttt{results/} & Harness & Model & $k$ & Strategies & Runs \\",
