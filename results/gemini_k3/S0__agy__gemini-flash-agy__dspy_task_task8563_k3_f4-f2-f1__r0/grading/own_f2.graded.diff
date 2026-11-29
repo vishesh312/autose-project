@@ -1,0 +1,114 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..701e9ec2 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,10 @@
+ import asyncio
++import ast
+ import inspect
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -261,6 +262,17 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++        if isinstance(data, str):
++            return parse_python_calls(data)
++        if isinstance(data, list):
++            return {"tool_calls": data}
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -310,6 +322,79 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _parse_python_arg_value(node: ast.AST) -> Any:
++    """Parse literal argument values from an AST node."""
++    if isinstance(node, ast.Constant):
++        return node.value
++    elif isinstance(node, ast.UnaryOp):
++        if (
++            isinstance(node.op, (ast.UAdd, ast.USub))
++            and isinstance(node.operand, ast.Constant)
++            and isinstance(node.operand.value, (int, float, complex))
++        ):
++            return +node.operand.value if isinstance(node.op, ast.UAdd) else -node.operand.value
++        raise ValueError("Only literal values are allowed.")
++    elif isinstance(node, ast.List):
++        return [_parse_python_arg_value(elt) for elt in node.elts]
++    elif isinstance(node, ast.Tuple):
++        return [_parse_python_arg_value(elt) for elt in node.elts]
++    elif isinstance(node, ast.Dict):
++        if any(k is None for k in node.keys):
++            raise ValueError("Only literal values are allowed.")
++        return {_parse_python_arg_value(k): _parse_python_arg_value(v) for k, v in zip(node.keys, node.values)}
++    else:
++        raise ValueError("Only literal values are allowed.")
++
++
++def _extract_callee_name(node: ast.AST) -> str:
++    """Extract tool name from a function call AST node (e.g. foo or pkg.foo -> foo)."""
++    curr = node
++    while isinstance(curr, ast.Attribute):
++        curr = curr.value
++    if not isinstance(curr, ast.Name):
++        raise ValueError("Callee must be a function name or attribute access.")
++    if isinstance(node, ast.Name):
++        return node.id
++    elif isinstance(node, ast.Attribute):
++        return node.attr
++    raise ValueError("Unsupported callee expression.")
++
++
++def parse_python_calls(text: str) -> dict[str, list[dict[str, Any]]]:
++    """Parse Python-style function calls into the normalized tool calls dictionary format.
++
++    Accepts single or multiple Python-style function calls in a string and returns:
++    {"tool_calls": [{"name": ..., "args": {...}}]}
++    """
++    if not isinstance(text, str):
++        raise TypeError("Input must be a string.")
++
++    try:
++        tree = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Invalid Python syntax: {e}") from e
++
++    if not tree.body:
++        raise ValueError("No function calls found in string.")
++
++    calls = []
++    for stmt in tree.body:
++        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
++            raise ValueError("Only top-level function call expressions are supported.")
++        call_node = stmt.value
++        if call_node.args:
++            raise ValueError("Only keyword arguments supported; found positional.")
++        args = {}
++        for kw in call_node.keywords:
++            if kw.arg is None:
++                raise ValueError("Only keyword arguments supported; found dictionary unpacking.")
++            args[kw.arg] = _parse_python_arg_value(kw.value)
++        name = _extract_callee_name(call_node.func)
++        calls.append({"name": name, "args": args})
++
++    return {"tool_calls": calls}
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 

@@ -1,0 +1,115 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..1fe7a8c3 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, Field, TypeAdapter, create_model
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,10 +256,32 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_args(args: Any) -> Any:
++    """Recursively canonicalize arguments for deterministic fingerprinting."""
++    if isinstance(args, dict):
++        return {k: canonicalize_args(v) for k, v in sorted(args.items())}
++    elif isinstance(args, (list, tuple)):
++        return [canonicalize_args(item) for item in args]
++    elif isinstance(args, str):
++        return args.strip()
++    return args
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = Field(default="", frozen=True)
++        id: str = Field(default="", frozen=True)
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            if not self.fingerprint:
++                canonical_obj = {"args": canonicalize_args(self.args), "name": self.name}
++                serialized = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++                fp = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++                object.__setattr__(self, "fingerprint", fp)
++                object.__setattr__(self, "id", fp[:8])
+ 
+     tool_calls: list[ToolCall]
+ 
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..68e77148 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -457,3 +457,60 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_tool_call_fingerprint_and_id():
++    """Test deterministic parse fingerprinting for ToolCall."""
++    # 1. Basic fingerprint and id format
++    tc = ToolCalls.ToolCall(name="search", args={"query": "hello"})
++    assert isinstance(tc.fingerprint, str)
++    assert len(tc.fingerprint) == 64
++    assert isinstance(tc.id, str)
++    assert len(tc.id) == 8
++    assert tc.fingerprint.startswith(tc.id)
++
++    # 2. Key order invariance
++    tc1 = ToolCalls.ToolCall(name="calc", args={"b": 2, "a": 1})
++    tc2 = ToolCalls.ToolCall(name="calc", args={"a": 1, "b": 2})
++    assert tc1.fingerprint == tc2.fingerprint
++    assert tc1.id == tc2.id
++    assert tc1 == tc2
++
++    # 3. Whitespace trimming in strings
++    tc_ws1 = ToolCalls.ToolCall(name="search", args={"query": "  hello  "})
++    tc_ws2 = ToolCalls.ToolCall(name="search", args={"query": "hello"})
++    assert tc_ws1.fingerprint == tc_ws2.fingerprint
++    assert tc_ws1.id == tc_ws2.id
++
++    # 4. Tuple to list conversion
++    tc_tuple = ToolCalls.ToolCall(name="fn", args={"items": (1, 2, "test ")})
++    tc_list = ToolCalls.ToolCall(name="fn", args={"items": [1, 2, "test"]})
++    assert tc_tuple.fingerprint == tc_list.fingerprint
++    assert tc_tuple.id == tc_list.id
++
++    # 5. Type preservation: boolean vs string, int vs float
++    tc_bool = ToolCalls.ToolCall(name="fn", args={"flag": True})
++    tc_str_bool = ToolCalls.ToolCall(name="fn", args={"flag": "true"})
++    assert tc_bool.fingerprint != tc_str_bool.fingerprint
++
++    # 6. Tool name differentiation
++    tc_name1 = ToolCalls.ToolCall(name="search", args={"query": "hello"})
++    tc_name2 = ToolCalls.ToolCall(name="find", args={"query": "hello"})
++    assert tc_name1.fingerprint != tc_name2.fingerprint
++
++    # 7. Immutability / read-only attribute
++    with pytest.raises(Exception):
++        tc.fingerprint = "new_fingerprint"
++    with pytest.raises(Exception):
++        tc.id = "new_id"
++
++    # 8. ToolCalls.from_dict_list sets fingerprint and id
++    tool_calls = ToolCalls.from_dict_list([
++        {"name": "calc", "args": {"b": 2, "a": 1}},
++        {"name": "search", "args": {"x": 10}},
++    ])
++    assert len(tool_calls.tool_calls) == 2
++    assert tool_calls.tool_calls[0].fingerprint == tc1.fingerprint
++    assert tool_calls.tool_calls[0].id == tc1.id
++    assert len(tool_calls.tool_calls[1].fingerprint) == 64
++    assert len(tool_calls.tool_calls[1].id) == 8
