@@ -1,0 +1,118 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..460aeb1 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -200,6 +200,58 @@ def _make_new_ngettext(func: t.Callable[[str, str, int], str]) -> t.Callable[...
+     return ngettext
+ 
+ 
++def _make_new_gettext_with_fallback(
++    func: t.Callable[[str], str],
++    fallback_funcs: t.Optional[t.Sequence[t.Callable[[str], str]]],
++) -> t.Callable[..., str]:
++    @pass_context
++    def gettext(__context: Context, __string: str, **variables: t.Any) -> str:
++        rv = __context.call(func, __string)
++        if rv == __string and fallback_funcs:
++            for fallback_func in fallback_funcs:
++                rv = __context.call(fallback_func, __string)
++                if rv != __string:
++                    break
++            else:
++                rv = __string
++        if __context.eval_ctx.autoescape:
++            rv = Markup(rv)
++        # Always treat as a format string, see gettext comment above.
++        return rv % variables  # type: ignore
++
++    return gettext
++
++
++def _make_new_ngettext_with_fallback(
++    func: t.Callable[[str, str, int], str],
++    fallback_funcs: t.Optional[t.Sequence[t.Callable[[str, str, int], str]]],
++) -> t.Callable[..., str]:
++    @pass_context
++    def ngettext(
++        __context: Context,
++        __singular: str,
++        __plural: str,
++        __num: int,
++        **variables: t.Any,
++    ) -> str:
++        variables.setdefault("num", __num)
++        expected = __singular if __num == 1 else __plural
++        rv = __context.call(func, __singular, __plural, __num)
++        if rv == expected and fallback_funcs:
++            for fallback_func in fallback_funcs:
++                rv = __context.call(fallback_func, __singular, __plural, __num)
++                if rv != expected:
++                    break
++            else:
++                rv = expected
++        if __context.eval_ctx.autoescape:
++            rv = Markup(rv)
++        # Always treat as a format string, see gettext comment above.
++        return rv % variables  # type: ignore
++
++    return ngettext
++
++
+ def _make_new_pgettext(func: t.Callable[[str, str], str]) -> t.Callable[..., str]:
+     @pass_context
+     def pgettext(
+@@ -261,6 +313,7 @@ class InternationalizationExtension(Extension):
+             install_gettext_translations=self._install,
+             install_null_translations=self._install_null,
+             install_gettext_callables=self._install_callables,
++            install_gettext_callables_with_fallback=self._install_callables_with_fallback,
+             uninstall_gettext_translations=self._uninstall,
+             extract_translations=self._extract,
+             newstyle_gettext=False,
+@@ -336,6 +389,46 @@ class InternationalizationExtension(Extension):
+             gettext=gettext, ngettext=ngettext, pgettext=pgettext, npgettext=npgettext
+         )
+ 
++    def _install_callables_with_fallback(
++        self,
++        gettext: t.Callable[[str], str],
++        ngettext: t.Callable[[str, str, int], str],
++        fallback_gettext_funcs: t.Optional[
++            t.Sequence[t.Callable[[str], str]]
++        ] = None,
++        fallback_ngettext_funcs: t.Optional[
++            t.Sequence[t.Callable[[str, str, int], str]]
++        ] = None,
++        newstyle: t.Optional[bool] = None,
++        pgettext: t.Optional[t.Callable[[str, str], str]] = None,
++        npgettext: t.Optional[t.Callable[[str, str, str, int], str]] = None,
++    ) -> None:
++        if newstyle is not None:
++            self.environment.newstyle_gettext = newstyle  # type: ignore
++        if self.environment.newstyle_gettext:  # type: ignore
++            if fallback_gettext_funcs:
++                gettext = _make_new_gettext_with_fallback(
++                    gettext, fallback_gettext_funcs
++                )
++            else:
++                gettext = _make_new_gettext(gettext)
++            if fallback_ngettext_funcs:
++                ngettext = _make_new_ngettext_with_fallback(
++                    ngettext, fallback_ngettext_funcs
++                )
++            else:
++                ngettext = _make_new_ngettext(ngettext)
++
++            if pgettext is not None:
++                pgettext = _make_new_pgettext(pgettext)
++
++            if npgettext is not None:
++                npgettext = _make_new_npgettext(npgettext)
++
++        self.environment.globals.update(
++            gettext=gettext, ngettext=ngettext, pgettext=pgettext, npgettext=npgettext
++        )
++
+     def _uninstall(self, translations: "_SupportedTranslations") -> None:
+         for key in ("gettext", "ngettext", "pgettext", "npgettext"):
+             self.environment.globals.pop(key, None)
