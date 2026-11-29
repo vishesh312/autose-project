@@ -1,0 +1,20 @@
+
+
+Both PR descriptions explicitly name `dspy/adapters/types/tool.py` as the only modified file, and I verified the code:
+
+- `ToolCalls` (dspy/adapters/types/tool.py:257) currently has `ToolCall`, `from_dict_list`, `description`, `format` — no `validate_input` (f1 must add one; sibling types `Code`/`Audio` show the `validate_input` pattern).
+- `ToolCall` (tool.py:258) only stores `name`/`args`; f4 adds `fingerprint`/`id` fields, an `__init__` computing SHA-256, and a module-level canonicalization helper.
+- No new top-level symbols are exported, so `dspy/adapters/types/__init__.py`, `dspy/adapters/__init__.py`, and `dspy/__init__.py` (which already export `ToolCalls`) need no changes.
+
+```json
+{
+  "tasks": [
+    {"id": "f1", "files": [
+      {"path": "dspy/adapters/types/tool.py", "functions": ["ToolCalls.validate_input", "ToolCalls.from_dict_list"], "confidence": "high"}
+    ]},
+    {"id": "f4", "files": [
+      {"path": "dspy/adapters/types/tool.py", "functions": ["ToolCall.__init__", "ToolCalls.from_dict_list", "_canonicalize_args"], "confidence": "high"}
+    ]}
+  ]
+}
+```
