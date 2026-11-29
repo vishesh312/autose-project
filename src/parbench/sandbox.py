@@ -295,6 +295,8 @@ class HostWorkspace(Container):
     def _start(self) -> "HostWorkspace":
         if self.image.startswith("hostpool:"):  # no-Docker mode (PARBENCH_HOST_POOLS), see scripts/host_setup_pools.sh
             pool = Path(os.environ["PARBENCH_HOST_POOLS"]) / self.image.split(":", 1)[1]
+            if not (pool / "READY").exists():  # setup still running or failed: the venv is incomplete
+                raise RuntimeError(f"host pool {pool} is not READY (run scripts/host_setup_pools.sh)")
             self._shutil.copytree(pool / "repo", self.repo, symlinks=True)
             Path(self.work).mkdir(parents=True, exist_ok=True)
             venv = pool / "venv"
