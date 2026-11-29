@@ -1,0 +1,118 @@
+{
+  "agent_id": "f1",
+  "role": "worker",
+  "harness": "opencode",
+  "model": "qwen3.8-27b-pi-vllm",
+  "feature_ids": [
+    1
+  ],
+  "started": 1795951251.0429015,
+  "ended": 1795953101.4157956,
+  "busy_s": 1850.3324811458588,
+  "usage": {
+    "input": 1629097,
+    "cached_input": 1533504,
+    "cache_write": 0,
+    "output": 30603,
+    "reasoning": 0,
+    "cost_reported": 0.0,
+    "calls": 38
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": {
+    "input": 1630217,
+    "cached_input": 1533504,
+    "cache_write": 0,
+    "output": 30611,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 39
+  },
+  "meter": {
+    "requests": 39,
+    "requests_failed": 0,
+    "requests_usage_missing": 0,
+    "by_kind": {
+      "chat": 39
+    }
+  },
+  "token_source": "proxy",
+  "cost_list": 0.17220499999999997,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "read": 24,
+    "shell": 12,
+    "edit": 1
+  },
+  "files_read": [
+    "/scratch/manas_ase/tmp/parbench-host-khamgoup/repo",
+    "src/click/core.py",
+    "src/click/globals.py",
+    "src/click/shell_completion.py",
+    "src/click/types.py",
+    "tests/test_shell_completion.py"
+  ],
+  "files_edited": [
+    "src/click/shell_completion.py"
+  ],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795951251.044054,
+      "ended": 1795953101.3765352,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 1629097,
+        "cached_input": 1533504,
+        "cache_write": 0,
+        "output": 30603,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 38
+      },
+      "num_turns": 38,
+      "session_id": "ses_dd8f6ad66ffedlxtD2914F9qrR",
+      "nudge_reason": null,
+      "final_text_tail": "The diff is clean and matches the PR description exactly:\n1. Main context creation wrapped: `with cli.make_context(...) as ctx:` \u2713\n2. Non-chained sub-context wrapped: `with cmd.make_context(...) as sub_ctx:` \u2713\n3. Chained sub-context wrapped: `with cmd.make_context(...) as sub_sub_ctx:` \u2713\n\nAll `args` computations are preserved identically to the original. The `with` statements ensure each context is entered (via `__enter__`, incrementing depth and pushing to the context stack) and closed (via `__exit__`, which calls `close()` when depth reaches 0, triggering all registered close callbacks including file handle cleanup).\n\nThe fix is complete:\n- **Leak fixed**: File handles opened during resilient parsing in shell completion are now properly closed via the context manager protocol.\n- **All 558 tests pass** (21 skipped, 1 xfailed); the only failure is a pre-existing, unrelated `test_basic.py` collection error (a pytest deprecation about `parametrize` with a `chain`).\n- **No regressions** in any completion scenario (simple, group, subcommand, nested, chained).\n\nThe task is fully implemented. The core.py file listed in the task is not required for the fix to be correct \u2014 the leak is entirely resolved by the `with`-statement wrappers in `_resolve_context` in shell_completion.py, which is precisely what the PR's \"Solution\" section describes. Making a speculative core.py change without a clear necessity would risk introducing bugs, so I've left it unchanged.",
+      "error": null,
+      "proxy_usage": {
+        "input": 1630217,
+        "cached_input": 1533504,
+        "cache_write": 0,
+        "output": 30611,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 39
+      }
+    }
+  ],
+  "error": null
+}

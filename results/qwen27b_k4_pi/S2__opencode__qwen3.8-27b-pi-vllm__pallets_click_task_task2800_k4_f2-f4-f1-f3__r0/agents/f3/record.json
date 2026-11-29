@@ -1,0 +1,117 @@
+{
+  "agent_id": "f3",
+  "role": "worker",
+  "harness": "opencode",
+  "model": "qwen3.8-27b-pi-vllm",
+  "feature_ids": [
+    3
+  ],
+  "started": 1795951251.0433857,
+  "ended": 1795953474.1173823,
+  "busy_s": 2223.035118818283,
+  "usage": {
+    "input": 2439456,
+    "cached_input": 2325344,
+    "cache_write": 0,
+    "output": 37276,
+    "reasoning": 0,
+    "cost_reported": 0.0,
+    "calls": 45
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": {
+    "input": 2440536,
+    "cached_input": 2325344,
+    "cache_write": 0,
+    "output": 37281,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 46
+  },
+  "meter": {
+    "requests": 46,
+    "requests_failed": 0,
+    "requests_usage_missing": 0,
+    "by_kind": {
+      "chat": 46
+    }
+  },
+  "token_source": "proxy",
+  "cost_list": 0.2552379,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 19,
+    "read": 16,
+    "edit": 11
+  },
+  "files_read": [
+    "src/click/core.py",
+    "src/click/shell_completion.py",
+    "tests/test_custom_classes.py",
+    "tests/test_shell_completion.py"
+  ],
+  "files_edited": [
+    "src/click/core.py",
+    "src/click/shell_completion.py"
+  ],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795951251.044425,
+      "ended": 1795953474.0795438,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 2439456,
+        "cached_input": 2325344,
+        "cache_write": 0,
+        "output": 37276,
+        "reasoning": 0,
+        "cost_reported": 0.0,
+        "calls": 45
+      },
+      "num_turns": 45,
+      "session_id": "ses_dd8f6ad3effeJ45kn7Z5h6dg5y",
+      "nudge_reason": null,
+      "final_text_tail": "tracker object), so parent and child both count toward the same total.\n   - Tracks a per-context `_resource_count` so resources can be released correctly on close.\n\n3. **`Context.with_resource`** \u2014 raises a descriptive `RuntimeError` when `max_resources` is set and the shared tracker count has reached the limit, before entering the context manager. On success it increments both the shared tracker and the per-context count.\n\n4. **`Context.close`** \u2014 releases this context's registered resources from the shared tracker (and resets the per-context count), so a reused context can register resources again.\n\n## `src/click/shell_completion.py`\n\n- In `_resolve_context`, the sub-context creation now explicitly forwards `max_resources` (when set) to `make_context`, ensuring the limit/tracker is handled consistently in the completion path. The change is a no-op for all existing behavior (it only activates when `max_resources` is actually set) and is guarded with `getattr` so custom context classes are unaffected.\n\n## Verification\n\n- All existing tests pass (558 passed, 21 skipped, 1 xfailed), except a pre-existing, unrelated collection error in `tests/test_basic.py` (a pytest deprecation warning that occurs on the original code too).\n- Manually verified: limit enforcement, unlimited default, parent/child shared tracking, context reuse after close, `context_settings` propagation, and the shell-completion path with `max_resources`.\n\nThe changes are left in the working tree (not committed).",
+      "error": null,
+      "proxy_usage": {
+        "input": 2440536,
+        "cached_input": 2325344,
+        "cache_write": 0,
+        "output": 37281,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 46
+      }
+    }
+  ],
+  "error": null
+}
