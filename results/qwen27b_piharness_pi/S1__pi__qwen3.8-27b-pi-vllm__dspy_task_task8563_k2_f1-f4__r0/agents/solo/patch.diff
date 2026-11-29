@@ -1,0 +1,89 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..54babe20 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -256,11 +258,54 @@ class Tool(Type):
+ 
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
++        model_config = {"frozen": True}
++
+         name: str
+         args: dict[str, Any]
++        fingerprint: str | None = None
++        id: str | None = None
++
++        def __init__(self, name: str, args: dict[str, Any], **kwargs):
++            super().__init__(name=name, args=args)
++            fingerprint = hashlib.sha256(
++                json.dumps(
++                    {"name": name, "args": _canonicalize(args)},
++                    sort_keys=True,
++                    separators=(",", ":"),
++                ).encode("utf-8")
++            ).hexdigest()
++            object.__setattr__(self, "fingerprint", fingerprint)
++            object.__setattr__(self, "id", fingerprint[:8])
+ 
+     tool_calls: list[ToolCall]
+ 
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Parse and normalize tool call data into Python structures.
++
++        Handles the canonical format ({"tool_calls": [...]}), a single tool call
++        object ({"name": ..., "args": ...}), and a bare list of tool call
++        objects. For JSON strings, the parsed structure is returned; strings that
++        are not valid JSON are returned unchanged.
++        """
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, ValueError):
++                return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return {"tool_calls": data["tool_calls"]}
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -310,6 +355,21 @@ class ToolCalls(Type):
+         ]
+ 
+ 
++def _canonicalize(value: Any) -> Any:
++    """Recursively canonicalize a value for stable hashing.
++
++    Sorts dict keys, converts tuples to lists, and strips leading/trailing
++    whitespace from strings. Numeric and boolean values are left unchanged.
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize(v) for k, v in sorted(value.items(), key=lambda item: str(item[0]))}
++    if isinstance(value, (list, tuple)):
++        return [_canonicalize(item) for item in value]
++    if isinstance(value, str):
++        return value.strip()
++    return value
++
++
+ def _resolve_json_schema_reference(schema: dict) -> dict:
+     """Recursively resolve json model schema, expanding all references."""
+ 
