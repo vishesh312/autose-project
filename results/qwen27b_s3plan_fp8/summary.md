@@ -5,6 +5,6 @@ S3 planning (planner runs; recall/precision of predicted vs gold files; clash fo
 
 | strategy | model | n | valid plan | JSON nudge needed | file recall | file precision | clash found | split plans (>1 group) | executed |
 |---|---|---|---|---|---|---|---|---|---|
-| S3@planonly | qwen3.8-27b-fp8-vllm | 3 | 3/3 | 0 | 1.00 | 1.00 | 1.00 | 0 | 0 |
+| S3@planonly | qwen3.8-27b-fp8-vllm | 10 | 10/10 | 0 | 1.00 | 0.95 | 1.00 | 0 | 0 |
 
-Token source (docs/metrics_tokens.md): proxy 3 runs
+Token source (docs/metrics_tokens.md): proxy 10 runs
