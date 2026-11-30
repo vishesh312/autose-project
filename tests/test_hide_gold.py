@@ -48,6 +48,15 @@ def test_audit_flags_gold_access_and_shell_network():
     assert len(leaks) == 2 and len(net) == 3  # local curl is still a network attempt; pytest and edits are not
 
 
+def test_audit_reads_newlines_in_shell_scripts():
+    from parbench.report import scan_calls
+
+    calls = [{"name": "bash", "kind": "shell", "args": {"command": "python - <<'EOF'\nc = Counter(x)\nEOF"}},
+             {"name": "bash", "kind": "shell", "args": {"command": "cd /w\npip install requests"}}]
+    _, net = scan_calls(calls)
+    assert len(net) == 1 and "pip install" in net[0]  # "\nc = " is not netcat; a command after a newline counts
+
+
 def test_hidden_paths_cover_dataset_checkout_and_temp():
     hide, keep = hidden_paths(ExperimentConfig(name="x"))
     assert os.path.realpath(ROOT) in hide and os.path.realpath(tempfile.gettempdir()) in hide

@@ -148,6 +148,13 @@ def mins(s):
     return "--" if s != s else f"{s / 60:.0f}"
 
 
+def wall_cell(v: list[dict]) -> str:
+    """Median wall minutes of the graded runs; when sleep/quota-wait runs were left out, how many remain, in parentheses."""
+    v = [x for x in v if x["graded"]]
+    left = sum(1 for x in v if not x["slept"])
+    return mins(wall_median(v)) + (f" ({left})" if 0 < left < len(v) else "")
+
+
 # ------------------------------------------------------------------ the Qwen3.8-27B experiments
 SETUPS = {  # key: (label, {strategy label -> experiment dir})
     "ocpi2": ("OpenCode + pi-LoRA", {"S0": "qwen27b_core_pi", "S1": "qwen27b_core_pi", "S2": "qwen27b_core_pi",
@@ -518,7 +525,7 @@ for model, lab in (("gemini-flash-agy", "Gemini Flash"), ("gpt-oss-120b-agy", "G
         allold += old; allnew += new
         star = r"$^\dagger$" if s == "S2" else ""
         t.append(f"{lab if i == 0 else ''} & {s}{star} & {a['n']} & {frac(a['ok'], a['tasks'])} & {frac(a['bun'], a['n'])} & "
-                 f"{M(new)} ({M(old)}) & {mins(a['wall'])} \\\\")
+                 f"{M(new)} ({M(old)}) & {wall_cell(v)} \\\\")
         mm = "Gem" if model.startswith("gemini") else "Oss"
         macro(f"agy{mm}{NM[s]}Pass", frac(a["ok"], a["tasks"]))
         macro(f"agy{mm}{NM[s]}Tok", M(new))
@@ -623,7 +630,7 @@ for i, (mdl, h, get) in enumerate(CROSS):
             tr = sum(x["tok"] for x, _ in sh) / sum(y["tok"] for _, y in sh)
             vs = f"{mine}:{ref}, {tr:.1f}$\\times$"
         t.append(f"{mdl if j == 0 or not t[-1].startswith(mdl) else ''} & {h} & {s} & {a['n']} & {frac(a['ok'], a['tasks'])} & "
-                 f"{M(a['tok'])} & {mins(a['wall'])} & {vs} \\\\")
+                 f"{M(a['tok'])} & {wall_cell(v)} & {vs} \\\\")
     if i < len(CROSS) - 1:
         t.append(r"\addlinespace[2pt]")
 t += [r"\bottomrule", r"\end{tabular}"]
@@ -652,7 +659,8 @@ for s in ("S0", "S1", "S2", "S4"):
             for f in x["feats"]:
                 mine += (f in x["passed"]) and (f not in REF[s][x["pool"]]["passed"])
                 ref += (f not in x["passed"]) and (f in REF[s][x["pool"]]["passed"])
-macro("gptWin", mine); macro("gptLoss", ref); macro("gptP", f"{sign_p(mine, ref):.3f}")
+p = sign_p(mine, ref)  # \gptP carries its relation: written as $p\gptP$
+macro("gptWin", mine); macro("gptLoss", ref); macro("gptP", "{<}0.001" if p < 0.001 else f"{{=}}{p:.3f}")
 # paired: Gemini Flash vs Qwen pi-LoRA (OpenCode) over all shared k=2 cells, and its token ratio on them
 mine = ref = 0; gt = qt = 0
 for s in ("S0", "S1", "S2", "S4"):
@@ -714,6 +722,66 @@ macro("vThreeAgentLost", lost); macro("vThreeAgentGained", gained)
 for var in ("lead", "split", "force", "workflow"):
     v = [x for x in exp_runs("qwen27b_s3v3_pi") if x["strategy"] == f"S3@{var}"]
     macro(f"vThreePi{var.capitalize()}TokTot", M(sum(x["tok"] for x in v)))
+# ------------------------------------------------------------------ numbers quoted in hand-written prose
+# Gold checks (`parbench check-gold`, results/_gold_checks/): tasks and pools checked, and how many of our pools that covers.
+STUDY = set(json.loads((RES / "qwen27b_core_pi" / "experiment.json").read_text())["pools"])
+gold = [Path(p) for p in glob.glob(str(RES / "_gold_checks/*/gold_f*.json")) if "toy_task" not in p]
+gold_pools = {p.parent.name.replace("__", "/") for p in gold}
+macro("goldTasks", len(gold)); macro("goldPools", len(gold_pools)); macro("goldStudyPools", len(gold_pools & STUDY))
+
+
+def budget_min(exp: str) -> int:
+    return json.loads((RES / exp / "experiment.json").read_text())["agent_timeout_s"] // 60
+
+
+assert budget_min("s3v3_agy") == budget_min("core_agy"), "the prose gives one short budget for both"
+macro("mainBudget", budget_min("qwen27b_core_pi")); macro("agyShortBudget", budget_min("s3v3_agy"))
+macro("locK", f"{sum(len(p.read_text().splitlines()) for p in (ROOT / 'src/parbench').rglob('*.py')) / 1000:.1f}")
+# decode speed: median output tokens/s per request (prompt processing included), from the Qwen meter logs
+tps = collections.defaultdict(list)
+for f in glob.glob(str(RES / "qwen27b_*/**/meter.jsonl"), recursive=True):
+    for line in open(f):
+        r = json.loads(line)
+        if r.get("status") == 200 and r.get("kind") == "chat" and (r.get("completion_tokens") or 0) > 0 and r.get("latency_s"):
+            tps[r["model"]].append(r["completion_tokens"] / r["latency_s"])
+macro("tpsPi", f"{st.median(tps['qwen3.8-pi']):.0f}"); macro("tpsFp", f"{st.median(tps['qwen3.8-27b-fp8']):.0f}")
+# summed agent wall-clock of the two k=2 seven-pool sweeps
+macro("sweepHoursPi", f"{sum(x['wall'] for x in exp_runs('qwen27b_core_pi')) / 3600:.0f}")
+macro("sweepHoursFp", f"{sum(x['wall'] for x in exp_runs('qwen27b_core_fp8')) / 3600:.0f}")
+# own-tree passes of S2 workers vs S0, largest shortfall over all Qwen setups
+gaps = [A[(s, "S0")]["ok"] - sum(sum(1 for f in x["feats"] if x["own"].get(str(f))) for x in runs_of(s, "S2") if x["graded"])
+        for s in ("ocpi2", "ocfp2", "pipi2", "ocpi3", "pipi3", "ocpi4", "pipi6")]
+macro("ownGapMax", max(gaps))
+# Gemini scaling (S0/S1/S2 at k=2,3,4) and its k=4 merge
+GEMK = {"Two": "gemini_core", "Three": "gemini_k3", "Four": "gemini_k4"}
+gk = {}
+for kn, e in GEMK.items():
+    for s in ("S0", "S1", "S2"):
+        a = gk[(kn, s)] = agg([x for x in exp_runs(e) if x["strategy"] == s])
+        macro(f"Gem{kn}{NM[s]}Bun", frac(a["bun"], a["n"])); macro(f"Gem{kn}{NM[s]}Pass", frac(a["ok"], a["tasks"]))
+        macro(f"Gem{kn}{NM[s]}Tok", f"{a['tok'] / 1e6:.0f}")
+shares = [gk[(kn, "S1")]["tok"] / gk[(kn, "S0")]["tok"] for kn in GEMK]
+macro("gemOneShareLo", f"{100 * min(shares):.0f}"); macro("gemOneShareHi", f"{100 * max(shares):.0f}")
+macro("gemOneGapMax", max(gk[(kn, "S0")]["ok"] - gk[(kn, "S1")]["ok"] for kn in GEMK))
+macro("GemFourTwoOverOne", f"{gk[('Four', 'S2')]['tok'] / gk[('Four', 'S1')]['tok']:.1f}")
+v = [x for x in exp_runs("gemini_k4") if x["strategy"] == "S2" and x["graded"]]
+macro("GemFourConf", frac(sum(sum(1 for p in x["pairwise"] if p["conflict"]) for x in v), sum(len(x["pairwise"]) for x in v)))
+macro("GemFourLostLlm", sum(len(x["by_final"]["llm"].get("lost_in_merge", [])) for x in v))
+# audit-leak over the reported runs: dataset/gold access, network flags, and the subset that ran a network command
+import re  # noqa: E402
+
+from parbench.report import _NET_CMD, agent_calls, call_text, scan_calls  # noqa: E402
+
+cmd_re = re.compile(_NET_CMD, re.I)
+newagy = [x for e in ("gemini_core", "gemini_k3", "gemini_k4", "gptoss_core", "s3v3_agy") for x in exp_runs(e)]
+for nm, runs in (("Q", allq), ("A", newagy)):
+    leak = net = cmd = 0
+    for x in runs:
+        calls = [c for ag in sorted((x["dir"] / "agents").glob("*")) for c in agent_calls(ag)]
+        lk, nt = scan_calls(calls)
+        leak += bool(lk); net += bool(nt); cmd += any(cmd_re.search(call_text(c)) for c in calls)
+    macro(f"auditRuns{nm}", len(runs)); macro(f"auditLeak{nm}", leak)
+    macro(f"auditNet{nm}", net); macro(f"auditCmd{nm}", cmd)
 import subprocess  # noqa: E402
 
 col = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", str(ROOT / "tests")],

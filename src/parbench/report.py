@@ -182,8 +182,24 @@ def _leak_re():
                                 r"_gold_checks", r"\bresults/", re.escape(str(ROOT))]), re.I)
 
 
-_NET = (r"\b(?:curl|wget|aria2c|nc|ncat|telnet)\s|\bpip3?\s+(?:download|install)\b|\buv\s+(?:pip\s+install|add|sync)\b"
-        r"|\bgit\s+(?:clone|fetch|pull|ls-remote)\b|\bnpm\s+(?:i|install)\b|https?://(?!localhost|127\.0\.0\.1)")
+_NET_CMD = (r"\b(?:curl|wget|aria2c|nc|ncat|telnet)\s|\bpip3?\s+(?:download|install)\b|\buv\s+(?:pip\s+install|add|sync)\b"
+            r"|\bgit\s+(?:clone|fetch|pull|ls-remote)\b|\bnpm\s+(?:i|install)\b")
+_NET = _NET_CMD + r"|https?://(?!localhost|127\.0\.0\.1)"
+
+
+def call_text(c: dict) -> str:
+    """A tool call's arguments as one searchable string. JSON escapes for newlines and tabs are undone; otherwise the
+    newline in "...\\nc = 1" reads as `nc ` (netcat) and a command at the start of a line has no word boundary."""
+    return json.dumps(c.get("args", {})).replace("\\n", "\n").replace("\\t", "\t")
+
+
+def agent_calls(agent: Path) -> list[dict]:
+    """An agent's tool calls; for an agent that did not finish, every raw log line as one call (may over-report)."""
+    tc = agent / "tool_calls.jsonl"
+    if tc.exists():
+        return [json.loads(line) for line in tc.read_text(errors="replace").splitlines() if line.strip()]
+    return [{"name": f"{agent.name}/raw", "args": {"line": line[:2000]}}
+            for f in sorted(agent.glob("attempt*.stdout.jsonl")) for line in f.read_text(errors="replace").splitlines()]
 
 
 def scan_calls(calls: list[dict]) -> tuple[list[str], list[str]]:
@@ -193,11 +209,11 @@ def scan_calls(calls: list[dict]) -> tuple[list[str], list[str]]:
     leak_re, net_re = _leak_re(), re.compile(_NET, re.I)
     leaks, net = [], []
     for c in calls:
-        text = json.dumps(c.get("args", {}))
+        text, shown = call_text(c), json.dumps(c.get("args", {}))[:120]
         if leak_re.search(text):
-            leaks.append(f"{c.get('name')}: {text[:120]}")
+            leaks.append(f"{c.get('name')}: {shown}")
         if c.get("kind") == "web" or net_re.search(text):
-            net.append(f"{c.get('name')}: {text[:120]}")
+            net.append(f"{c.get('name')}: {shown}")
     return leaks, net
 
 
@@ -210,14 +226,7 @@ def audit_leak(exp_dir: Path) -> str:
     for run in sorted(p for p in exp_dir.iterdir() if p.is_dir()):
         leaks, net = [], []
         for agent in sorted((run / "agents").glob("*")):
-            tc = agent / "tool_calls.jsonl"
-            if tc.exists():
-                calls = [json.loads(line) for line in tc.read_text(errors="replace").splitlines() if line.strip()]
-            else:  # unfinished agent: treat every raw log line as one call's arguments
-                calls = [{"name": f"{agent.name}/raw", "args": {"line": line[:2000]}}
-                         for f in sorted(agent.glob("attempt*.stdout.jsonl"))
-                         for line in f.read_text(errors="replace").splitlines()]
-            lk, nt = scan_calls(calls)
+            lk, nt = scan_calls(agent_calls(agent))
             leaks += [f"{agent.name} {x}" for x in lk]
             net += [f"{agent.name} {x}" for x in nt]
         if leaks or net:
