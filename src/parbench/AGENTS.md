@@ -9,15 +9,15 @@ Read the root `AGENTS.md` first. This file covers the code.
 | `cli.py` | argparse entry point: `list-pools`, `bundles`, `build-toy`, `build-images`, `check-gold`, `run`, `report`, `probe`, `cleanup [--host-temp]`, `audit-web`, `audit-leak` |
 | `config.py` | `Usage` (token accounting), `ModelSpec` (+ list-price cost), `ExperimentConfig`, `.env` loader |
 | `dataset.py` | `Pool`, `Feature`, `Bundle`; loads the CooperBench layout (also used by the toy dataset); seeded k-subset sampling; `bundles_from_subset` (config `subset: core`, k>2 extends each curated pair from the same pool); gold conflict report |
-| `sandbox.py` | `Container` over the `docker` CLI: exec with in-container timeout, `docker cp` for files (no argv size limits), history scrub, `diff_against`. `HostWorkspace` is the same interface on the host (temp clone of the repo from the pool image; git isolated from your global config); used by `agy` and by harnesses listed in `host_harnesses` |
+| `sandbox.py` | `Container` over the `docker` CLI: exec with in-container timeout, `docker cp` for files (no argv size limits), history scrub, `diff_against`. `HostWorkspace` is the same interface on the host (temp clone of the repo from the pool image, or of a no-Docker host pool, which must contain `READY`; git isolated from your global config); used by `agy`, OpenCode and pi in host mode |
 | `sandbox_policy.py`, `landlock.py` | opt-in agent sandbox (`sandbox: on`): Docker internal network + socat forwarder, Landlock (Linux host), seatbelt (Mac host); mode recorded in `run.sandbox`. See `docs/sandboxing.md` |
 | `harnesses/base.py` | `Harness` interface, `ToolCall`, `ParsedRun`, question detection |
 | `harnesses/cli_agents.py` | one adapter per CLI: config files + env, headless command, JSON parser |
-| `agy_accounts.py` | Antigravity account profiles (one `HOME` each), pick / mark-exhausted / switch on quota errors; config in `configs/agy_accounts.yaml` |
-| `agent_runner.py` | runs one agent: command, nudge loop, timing, usage, tool-call logs, `record.json` |
+| `agy_accounts.py` | Antigravity account profiles (one `HOME` each, with its own keychain), `pick` (first free, or round-robin with `PARBENCH_AGY_SPREAD=1`), `on_error` / mark-exhausted per quota pool (Gemini vs Claude/GPT), `any_free`, reset-time parsing; config in `configs/agy_accounts.yaml` |
+| `agent_runner.py` | runs one agent: command, nudge loop, account switch, infra waits (`_sleep_wall`: wall clock, ends early once an agy account is free), timing, usage, tool-call logs, `record.json` |
 | `prompts.py` | renders `prompts/*.md` (`string.Template`) |
-| `strategies.py` | S0, S1, S2, S4 and the `ID[@template][+extra]` spec syntax |
-| `merge.py` | per-agent branches, pairwise trial merges, merge modes naive/union/llm, overlap and patch statistics |
+| `strategies.py` | S0, S1, S2, S3, S4 and the `ID[@template][+extra]` spec syntax. S3 = file-planner + groups (`@oracle`, `@planonly`); S3 v3: `@lead`/`@assisted`/`@force` (one session with subagents, different prompts), `@split` (planner picks 1..k branches, `parse_groups`), `@workflow` (lead writes branches + contracts + instructions, `parse_contract_plan`; the merge agent sees the contracts). `_merge_stage` runs every configured merge mode; mode `agent` is `_agent_merge` |
+| `merge.py` | per-agent branches, pairwise trial merges, merge modes naive/union/llm (the fully LLM-driven `agent` mode lives in `strategies._agent_merge`), overlap and patch statistics |
 | `grader.py` | k-feature grading via the image's `runner.sh`; ported result parser and test-file filter |
 | `runner.py` | experiment expansion, execution, grading, `run.json` metrics |
 | `meter.py` | token meter: stdlib reverse proxy per run in front of OpenAI-compatible endpoints; per-request `meter.jsonl`, per-agent `usage_proxy` (docs/metrics_tokens.md) |
@@ -49,5 +49,8 @@ Read the root `AGENTS.md` first. This file covers the code.
 - Adapters for `agy` cannot disable subagents (no switch); the count is logged in `subagent_calls`.
 - `merge.merge_mode` writes `.git/info/attributes` for the union driver and removes it afterwards. Keep that cleanup if you edit it.
 - S2's merge order is the bundle order (seeded), so results depend on `seed`.
+- The primary result of a merging run is the `final` tree if a strategy sets one, else the **last** mode in `merge.modes` (`runner.build_record`). Put `agent` last when it is the intended mode.
+- Prompt templates are read from disk at render time, but code is loaded once: after changing a template's placeholders, restart running experiments or they render the new file with old arguments (`${notes}` once leaked this way).
+- Tests mock `time.sleep`; any wait loop must be bounded by an iteration count, not only by wall-clock time, or the test suite hangs.
 - `grader.grade` splits features across `grade_parallel` containers. With `grade_parallel > 1` on an old Docker Desktop VM with little RAM, typst or HF-datasets images may be killed; lower it.
 - Containers are labelled `parbench=1`; `parbench cleanup` removes all of them.

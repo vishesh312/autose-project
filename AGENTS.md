@@ -57,10 +57,24 @@ configs/agy_accounts.yaml  Antigravity account profiles for cycling (login: scri
 scripts/host_setup_pools.sh  prepare no-Docker pools (repo at base commit + venv)
 scripts/sandbox_selftest.sh  check network/write/gold isolation on a host
 scripts/recheck_tokens.py  recompute agy tokens of old runs (double-count fix)
+scripts/flag_sleep.py      list runs whose agents ran while the Mac slept (stores intervals in results/_sleep_intervals.json)
+scripts/ops/               detach.py, supervise.sh, health.sh: keep long experiments running unattended (see below)
+report/                    final ACM report: main.tex + make_tables.py (every number is generated; see report/AGENTS.md)
 tests/                     pytest unit tests (no Docker, no models)
 ```
 
-Start with `docs/readiness.md` (what is ready, decisions with rationale, open items) and `docs/runbook_qwen_vllm.md` (GPU box).
+Start with `docs/readiness.md` (what is ready, decisions with rationale, open items) and `docs/runbook_qwen_vllm.md` (GPU box). For the final results and their analysis read `report/main.tex` (or the PDF built from it).
+
+## Running long experiments unattended (Mac, 2026-11-30)
+
+Start each experiment config under a supervisor in its own session, so neither a closing tool shell nor a crash stops it:
+
+```bash
+python3 -I scripts/ops/detach.py scripts/ops/supervise.sh <config-name>   # configs/experiments/<config-name>.yaml
+scripts/ops/health.sh                                                     # one-screen status of all supervisors, agents, quota
+```
+
+`supervise.sh` runs `parbench run` under `caffeinate`, relaunches it (up to 8 times, 2 min apart) until every planned run has a `run.json`, and logs to `~/.parbench/runs/<config>.log`. Finished runs are skipped on relaunch; an unfinished run is redone from scratch. Several configs may share one experiment `name:` (results land in the same directory); that is how priority tiers were done (`gemini_core.yaml` main strategies first, `gemini_core_extra.yaml` later). Never start two supervisors for the same config. Processes started from an agent's tool shell without `detach.py` were all killed at once on 2026-11-29.
 
 ## Setup
 
@@ -101,15 +115,18 @@ Set `PARBENCH_KEEP_CONTAINERS=1` to keep containers for debugging.
 
 ## Current status (update this when it changes)
 
-As of 2026-11-23 (details in `docs/readiness.md`): mid-term results exist for `agy` (Gemini 3.8 Flash complete, GPT-OSS partial) and OpenCode + Qwen2.5-7B on 5 `core` pools, k=2. Before big runs, four audits fixed: orchestration bugs (S2 llm merge discarded unstaged resolutions; `${repo}` not substituted in nudge/resolver prompts; test files counted as conflicts; bundle order depended on the pool list), token accounting (agy double counted resumed attempts: GPT-OSS +79–123%; OpenCode missed child sessions and title calls), model params (all arbitrary constants removed), and host isolation. Mid-term token numbers must be recomputed with `scripts/recheck_tokens.py`.
+As of 2026-11-30 (final submission day). All branches are merged into `main`; `pytest tests` passes (78 tests). The final report (`report/main.tex`, 7 pages, ACM) is built from `results/` by `report/make_tables.py` and has no open TODOs.
 
-- [x] Pipeline: dataset/bundling, strategies S0/S1/S2/S4, merge modes, grader, metrics, report; 33 unit tests
-- [x] No-Docker host pools on the Mac: gold checks pass for click 2800, jinja 1559/1621, go_chi 26/27, dspy 8563
-- [x] OpenCode (1.19.5 and 2.2.4) and `agy` parsers checked against live output and a token proxy; Pi, Claude Code, Codex, Gemini CLI still UNVERIFIED
-- [x] `agy` 3-account cycling (accounts 2 and 3 need `scripts/agy_login_account.sh N` by the user)
-- [ ] Qwen3.8-27B on vLLM not yet run (GPU box: follow `docs/runbook_qwen_vllm.md`); `qwen27b_core_DRAFT.yaml` has open `TODO(decision)`s
-- [ ] Sandbox `on` mode not yet used with a real run; Landlock path UNVERIFIED on Linux
-- [ ] S3 (plan-then-schedule) not implemented (planner rules in `s3_planner_rules.md`)
+- [x] Pipeline: dataset/bundling, strategies S0/S1/S2/S3/S4 (+ variants), merge modes naive/union/llm/agent, grader, metrics, report
+- [x] Qwen3.8-27B on vLLM 0.33.0 (one RTX 5000 Ada) with OpenCode 1.19.5 and the pi harness: FP8 base and pi-LoRA (`harness-hub/Qwen3.8-27B-pi-adapted`), 7 core pools, k=2/3/4 (+ k=6 with pi), S3 planner, S4@encourage, S3 v3 variants (teammates ran these on the GPU server, branch `qwen27b-trials`)
+- [x] Gemini 3.8 Flash (agy, low thinking) on Mac host pools, same 7 pools and bundles: `gemini_core` (k=2, S0/S1/S2/S4 complete), `gemini_k3`, `gemini_k4` complete; `gemini_core_extra` (S3, S3@oracle, S4@encourage at k=2) was still running at submission time
+- [x] GPT-OSS 120B (agy) `gptoss_core`: k=2, S0/S1/S2/S4 on the 5 pools ready at the time (20 runs)
+- [x] S3 v3 iteration with agy + Gemini (`s3v3_agy`, 10 runs): S3@lead, @assisted, @force, @split, @workflow
+- [x] All 9 host pools set up on the Mac (`~/parbench_pools`); agy multi-account cycling with 6 profiles
+- [x] Audits: audit-web / audit-leak clean on all new runs; one mid-term Gemini run (S2 go_chi 27) read its gold patch and is excluded
+- [ ] Sandbox `on` mode not used in a real run; Landlock UNVERIFIED on Linux; Pi/Claude/Codex/Gemini-CLI adapters other than OpenCode, pi and agy are UNVERIFIED
+
+Main findings (numbers in the report): at k=2 all strategies are within noise (9-12/14 tasks for Qwen); S1 ("one agent does all tasks") is the cheapest at similar accuracy for every model; with Qwen, S2 (parallel + merge) loses work as k grows (bundle success 4/7 at k=2 to 1/7 at k=4) while Gemini's S2 does not collapse (4/7 at k=4) but costs about 4x S1's tokens; the pi harness uses 3-5x fewer tokens than OpenCode with the same model; FP8 base costs 2-3x the tokens of pi-LoRA; S3 planners correctly keep everything in one group because every CooperBench task pair shares a file; agents only delegate to subagents when forced, and forcing costs more without solving more; GPT-OSS 120B is clearly worse than Qwen on the same tasks.
 
 ## Known pitfalls
 
@@ -125,6 +142,12 @@ As of 2026-11-23 (details in `docs/readiness.md`): mid-term results exist for `a
 - Ollama on Apple Silicon serves parallel requests one at a time here, so S2 timing on a Mac measures the queue, not the strategy. Use `max_parallel_runs: 1` and read time metrics with that in mind.
 - Don't compare architectures: CooperBench's arm64 and amd64 images can differ in dependencies. Keep a comparison on one architecture.
 - A graded feature passes only if `runner.sh` exits 0 and at least one test passed. Agent-written test files are removed from the patch before grading (they collide with the hidden tests).
+- **The Mac sleeping pauses everything** (agents, waits, checks). On battery or with the lid closed and no external display it sleeps even with `caffeinate`; keep it on power. Wall-clock times of runs that span a sleep are inflated: run `scripts/flag_sleep.py results/<exp>`; `report/make_tables.py` drops those runs (and runs that waited for quota) from time statistics only.
+- **agy quota:** each account has a 5-hour window (a few runs' worth of Gemini Flash, roughly 30-40M tokens) and also a weekly cap; newer accounts hit "Resets in ~167h" after one window. Quota marks live in `~/.parbench/agy_exhausted/`; `scripts/ops/health.sh` shows time to reset. `PARBENCH_AGY_SPREAD=1` round-robins parallel agents over free accounts; quota waits follow the wall clock and end as soon as any account is free.
+- **Adding an agy account without a browser on the Mac:** create the profile keychain as in `scripts/agy_login_account.sh`, run `agy` under a pseudo-terminal with `HOME=<profile>`, choose Google OAuth, give the printed URL to the user, paste back the code from the `antigravity.google/oauth-callback` page, and finish the first-run screens (leave the data-sharing box unticked). Then append the profile to `configs/agy_accounts.yaml` (running processes pick it up). Never commit account emails; the repo refers to accounts by number only.
+- **agy can hang idle:** an agent that starts a background task leaves `agy` waiting ("root agent idle; waiting up to 2h25m for 1 background task(s)" in stderr). Kill that `agy` process; the runner records the attempt and continues.
+- **A host pool must have `READY` before use** (`HostWorkspace` now refuses otherwise). Runs started on a half-installed pool fail every task (kept in `results/_invalid_pool_not_ready/`, excluded).
+- `scripts/ops/health.sh` must stay fast (one Python process for all run.json files); a per-file loop took over 2 minutes.
 
 ## Project history: summary of the setup session (2026-11-06)
 
@@ -162,3 +185,11 @@ A condensed record of how the repo got here, so a teammate or agent can pick up 
 ## Project history: readiness session for big runs (2026-11-23)
 
 User requests and decisions: prepare big runs with Qwen (vLLM + OpenCode, GPU box) and `agy`; cycle through the user's 3 Antigravity accounts; harnesses in their default behaviour except internet tools; sandbox if feasible; then "do without docker"; tokens must be measured correctly ("otherwise there's no point of this study"); no arbitrary model parameters, output limits as high as possible; the system prompt must not change when tools are disabled; minimal code for the user to review. Independent agents audited and fixed each area; results, decisions with rationale and open items are in `docs/readiness.md`. Key outcomes: `agy` token double counting fixed (old GPT-OSS numbers inflated), token meter added for OpenAI-compatible models, 10 orchestration bugs fixed, host-pool mode completed on macOS with gold hiding, `agy` multi-account profiles via per-process `HOME`.
+
+## Project history: final runs, S3 iteration and report (2026-11-29/30)
+
+User requests and decisions, in order: check agy multi-account cycling and Finch (Finch not installed: needs an admin password; agy can probably keep its login in a file inside a Linux container, UNVERIFIED; see `docs/agy_multi_account.md`). Iterate on S3 starting from barebones prompts, "don't always delegate but encourage it", merging fully LLM-driven from branches with the diffs provided, then: no cap of two branches (planner picks 1..k), a "very assisted" variant and a "minimal prompt but forced subagents" variant, and finally a workflow where the plan sets contracts, branches run in parallel and a merge LLM integrates and fixes (no scripted test/fix steps). Use the cheapest models (Gemini 3.8 Flash low via agy; Codex `gpt-6-luna` was the alternative). 1-3 runs per S3 variant. Then: run Gemini on the same bundles as Qwen for comparable results, parallelise heavily, also GPT-OSS on a small subset with its separate quota, prioritise scarce quota (k=2/k=3 main strategies first, then k=4, then S3 extras), add accounts 4-6. Keep the runs alive through laptop sleep, check them every 10 minutes. Write the final report with a subagent (ACM, max 8 pages, ICSE-tools quality, all results, setup and design rationale). Merge all branches to `main`. Public repo: no account emails anywhere (verified: none in any blob, commit or metadata); team names in commit metadata and home-directory paths in logs were left as they are (user decision).
+
+What was built: S3 variants `S3@lead`, `S3@assisted`, `S3@force`, `S3@split`, `S3@workflow` and the `agent` merge mode (prompts `prompts/s3_*.md`, `prompts/merge_agent.md`); `scripts/ops/` supervisors; `scripts/flag_sleep.py`; agy account fixes (thread-safe exhausted marks, per-quota-pool marks, round-robin spread, waits by wall clock that end when any account frees up); READY guard for host pools; report generator with sleep/quota-wait-aware time statistics, cross-model table and S3 v3 table.
+
+Results: see "Current status" above and the report. Prompts of all S3 variants were also published for the team as a private claude.ai artifact.
