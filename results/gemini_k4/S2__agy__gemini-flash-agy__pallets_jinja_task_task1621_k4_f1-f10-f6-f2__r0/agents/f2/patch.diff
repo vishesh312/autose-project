@@ -1,0 +1,88 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..20eabcf 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -191,7 +191,7 @@ class FileSystemLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
+-        pieces = split_template_path(template)
++        pieces = split_template_path(os.path.normpath(template))
+         for searchpath in self.searchpath:
+             filename = os.path.join(searchpath, *pieces)
+             f = open_if_exists(filename)
+@@ -326,7 +326,8 @@ class PackageLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
+-        p = os.path.join(self._template_root, *split_template_path(template))
++        pieces = split_template_path(os.path.normpath(template))
++        p = os.path.join(self._template_root, *pieces)
+         up_to_date: t.Optional[t.Callable[[], bool]]
+ 
+         if self._archive is None:
+diff --git a/tests/test_loader.py b/tests/test_loader.py
+index b300c8f..a5fd0f1 100644
+--- a/tests/test_loader.py
++++ b/tests/test_loader.py
+@@ -171,6 +171,31 @@ class TestFileSystemLoader:
+         t = e.get_template("mojibake.txt")
+         assert t.render() == expect
+ 
++    @pytest.mark.parametrize(
++        "template",
++        [
++            "foo//test.html",
++            "./foo/test.html",
++            "foo/./test.html",
++            "foo///test.html",
++            "foo/bar/../test.html",
++        ],
++    )
++    def test_path_normalization(self, template):
++        loader = loaders.FileSystemLoader(self.searchpath)
++        env = Environment(loader=loader)
++        tmpl = env.get_template(template)
++        assert tmpl.render().strip() == "FOO"
++
++    def test_path_traversal_prevention(self):
++        loader = loaders.FileSystemLoader(self.searchpath)
++        env = Environment(loader=loader)
++        with pytest.raises(TemplateNotFound):
++            env.get_template("../test.html")
++        with pytest.raises(TemplateNotFound):
++            env.get_template("foo/../../test.html")
++
++
+ 
+ class TestModuleLoader:
+     archive = None
+@@ -313,6 +338,28 @@ def test_package_dir_list(package_dir_loader):
+     assert "test.html" in templates
+ 
+ 
++@pytest.mark.parametrize(
++    "template",
++    [
++        "foo//test.html",
++        "./foo/test.html",
++        "foo/./test.html",
++        "foo///test.html",
++        "foo/bar/../test.html",
++    ],
++)
++def test_package_dir_path_normalization(package_dir_loader, template):
++    source, _, _ = package_dir_loader.get_source(None, template)
++    assert source.rstrip() == "FOO"
++
++
++def test_package_dir_path_traversal_prevention(package_dir_loader):
++    with pytest.raises(TemplateNotFound):
++        package_dir_loader.get_source(None, "../test.html")
++    with pytest.raises(TemplateNotFound):
++        package_dir_loader.get_source(None, "foo/../../test.html")
++
++
+ @pytest.fixture()
+ def package_file_loader(monkeypatch):
+     monkeypatch.syspath_prepend(Path(__file__).parent / "res")
