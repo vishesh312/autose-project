@@ -1,0 +1,88 @@
+{
+  "agent_id": "f3",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    3
+  ],
+  "started": 1796021154.4656909,
+  "ended": 1796021531.049786,
+  "busy_s": 376.5283830165863,
+  "usage": {
+    "input": 4228875,
+    "cached_input": 3979018,
+    "cache_write": 0,
+    "output": 8667,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 93
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    6
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 49,
+    "read": 37,
+    "edit": 6
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796021154.466513,
+      "ended": 1796021530.994896,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 4228875,
+        "cached_input": 3979018,
+        "cache_write": 0,
+        "output": 8667,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 93
+      },
+      "num_turns": 1,
+      "session_id": "eac24720-3ab2-42a2-bb69-210c89d69ddc",
+      "nudge_reason": null,
+      "final_text_tail": "I have implemented the `max_resources` parameter for `click.Context` to limit resource accumulation and prevent memory exhaustion.\n\n### Summary of Changes\n1. **`Context` Class in `src/click/core.py`**:\n   - Added `max_resources: int | None = None` to the `Context.__init__` parameters and docstrings.\n   - If not explicitly set on a child context, `max_resources` defaults to the parent's `max_resources` (or `None`).\n   - Added `_resource_tracker: list[int]` which is inherited from `parent._resource_tracker` when a parent context is present, ensuring that resource counts across the entire context hierarchy share the same tracker.\n   - Updated `with_resource()` to check if `max_resources` is configured and if the shared tracker count has reached or exceeded `max_resources`. If exceeded, a descriptive `RuntimeError` is raised; otherwise, the tracker count is incremented and the context manager entered.\n   - Handled shell completion compatibility where child contexts created during completion inherit the parent context's configuration.\n\n2. **Tests**:\n   - Added unit tests in `tests/test_context.py` verifying `max_resources` limits resource registrations, raises `RuntimeError` once exceeded, and shares the limit and counter across parent-child contexts.\n   - Added test in `tests/test_shell_completion.py` verifying context hierarchies and completion function properly when `max_resources` is configured.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}
