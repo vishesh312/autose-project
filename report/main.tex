@@ -131,11 +131,9 @@ Wall-clock = time any agent runs (+ merge) & Same definition for all strategies;
 
 % ------------------------------------------------------------------------------------------------
 \section{Experimental Setup}
-% TODO(team): name the GPU model, vLLM and OpenCode versions of the server that ran the Qwen3.8-27B runs (host pkgpu2); docs/hardware_nvidia_box.md only describes the Qwen2.5-7B server.
-% TODO(team): confirm the origin of the pi-LoRA adapter and cite it.
-\textbf{Tasks.} The seven Python pools of CooperBench's curated \texttt{core} subset (jinja 1559 and 1621, click 2800, dspy 8563, tiktoken 0, llama\_\allowbreak index 17244, outlines 1655); one bundle per pool (the curated pair, extended for $k{=}3,4$), seed~0, one repeat. Grader check: every task's hidden tests fail on the base code and pass with its gold patch and with CooperBench's combined patch (41 tasks in six pools in Docker, and six pools again in host mode on the Mac).
+\textbf{Tasks.} The seven Python pools of CooperBench's curated \texttt{core} subset (jinja 1559 and 1621, click 2800, dspy 8563, tiktoken 0, llama\_\allowbreak index 17244, outlines 1655); one bundle per pool (the curated pair, extended for $k{=}3,4$), seed~0, one repeat. We kept to these seven pools and one repeat because of compute and time: our GPUs are shared lab cards, Qwen3.8-27B decodes slowly on one of them, and a single 7-pool sweep of S0--S4 at $k{=}2$ already took about 12 (pi-LoRA) to 30 (FP8) hours of agent time; the \texttt{core} subset is also the curated, Python-only part of CooperBench, so one grader setup covers it. Grader check: every task's hidden tests fail on the base code and pass with its gold patch and with CooperBench's combined patch (41 tasks in six pools in Docker, and six pools again in host mode on the Mac).
 
-\textbf{Models and harnesses.} The main study uses Qwen3.8-27B served by vLLM on one GPU of a lab server, in two variants: the \emph{FP8 base} model with thinking on (its default), and \emph{pi-LoRA}, a LoRA adapter trained for the pi harness, applied to the FP8 base, with thinking off as its model card specifies (131K context for both). Harnesses: OpenCode (subagents only in S4, web tools denied) and pi (\texttt{pi-coding-agent} 0.84.4 with its four default tools; it has no subagents, so no S4). Budgets: 100 steps (OpenCode; pi has no step limit) and 80 minutes per agent, at most one nudge, two runs at a time against one vLLM server. For a cross-model comparison, Gemini 3.8 Flash (low thinking) and GPT-OSS 120B ran through \texttt{agy} on the same bundles on our Mac (arm64, host pools, so agents can run tests; up to six accounts cycled under quota limits, 80-minute budget). S0, S1, S2 (all $k$) and S4 ($k{=}2$) are complete for Gemini; S3, S3@oracle and S4@encourage at $k{=}2$ are partial; GPT-OSS ran on the five pools ready at the time. The mid-term runs used \texttt{agy} on the Mac before host pools existed (five pools, $k{=}2$) and OpenCode with Qwen2.5-7B on vLLM.
+\textbf{Models and harnesses.} The main study uses Qwen3.8-27B served by vLLM 0.33.0 on one NVIDIA RTX 5000 Ada (32\,GB) of a shared lab server, in two variants: the \emph{FP8 base} model with thinking on (its default), and \emph{pi-LoRA}, a LoRA adapter fine-tuned to use the pi harness well~\cite{piadapter}, applied to the FP8 base, with thinking off as its model card specifies (131K context for both). Harnesses: OpenCode 1.19.5 (subagents only in S4, web tools denied) and pi (\texttt{pi-coding-agent} 0.84.4 with its four default tools; it has no subagents, so no S4). Budgets: 100 steps (OpenCode; pi has no step limit) and 80 minutes per agent, at most one nudge, two runs at a time against one vLLM server. For a cross-model comparison, Gemini 3.8 Flash (low thinking) and GPT-OSS 120B ran through \texttt{agy} on the same bundles on our Mac (arm64, host pools, so agents can run tests; up to six accounts cycled under quota limits, 80-minute budget). S0, S1, S2 (all $k$) and S4 ($k{=}2$) are complete for Gemini; S3, S3@oracle and S4@encourage at $k{=}2$ are partial; GPT-OSS ran on the five pools ready at the time. The mid-term runs used \texttt{agy} on the Mac before host pools existed (five pools, $k{=}2$) and OpenCode with Qwen2.5-7B on vLLM.
 
 \begin{table}[t]
 \caption{Experiment directories behind every number (valid runs; one run = one bundle). Qwen experiments are configured with the 7 pools, except the click trials (1 pool) and the FP8 S3 v3 runs (2 pools). \texttt{+sm} = small-model prompt extra.}
@@ -293,12 +291,13 @@ At the mid-term we had results only for \texttt{agy} and for a 7B model that sol
 \textbf{Use of AI tools.} Most pipeline code, the documentation and drafts of this report were written with Claude Code; the team made the design decisions and checked the outputs; prompts and checks are logged in \texttt{docs/ai\_usage\_log.md}. The agents under test are experimental subjects, not part of the system.
 
 \begin{thebibliography}{9}
-\bibitem{cooperbench} CooperBench: benchmarking coding-agent cooperation. arXiv:2601.13295, 2026.
-\bibitem{parallact} ParallACT. arXiv:2611.00314, 2026.
-\bibitem{npbench} NP-Bench. arXiv:2610.07261, 2026.
-\bibitem{subagents} Built-in subagents in coding-agent harnesses. arXiv:2610.10263, 2026.
-\bibitem{caid} CAID. arXiv:2603.21489, 2026.
-\bibitem{mergebench} Merge-Bench. arXiv:2605.25890, 2026.
+\bibitem{cooperbench} A.~Khatua, H.~Zhu, P.~Tran, A.~Prabhudesai, et al. CooperBench: Why coding agents cannot be your teammates yet. arXiv:2601.13295, 2026.
+\bibitem{parallact} R.~Mediratta, L.~Xiao, P.~Stone, J.~Biswas, et al. Decentralized multi-agent coordination and communication in shared codebases. arXiv:2611.00314, 2026.
+\bibitem{npbench} S.~Muku. Verifying coordination in parallel coding agents: NP-Bench and a scheduling planner. arXiv:2610.07261, 2026.
+\bibitem{subagents} H.~Li, H.~Li, Z.~Jiang, Y.~Lou. When sub-agents work in parallel: The promises and pitfalls of dynamic concurrency in long-horizon coding tasks. arXiv:2610.10263, 2026.
+\bibitem{caid} J.~Geng, G.~Neubig. Effective strategies for asynchronous software engineering agents. arXiv:2603.21489, 2026.
+\bibitem{mergebench} B.~Schesch, M.~D.~Ernst. Merge-Bench: Resolve merge conflicts with large language models. arXiv:2605.25890, 2026.
+\bibitem{piadapter} harness-hub. Qwen3.8-27B-pi-adapted: Qwen3.8-27B fine-tuned for the pi coding-agent harness. \url{https://huggingface.co/harness-hub/Qwen3.8-27B-pi-adapted}, 2026.
 \bibitem{swesmith} J.~Yang et al. SWE-smith: Scaling data for software engineering agents. arXiv:2504.21798, 2025.
 \end{thebibliography}
 \end{document}
