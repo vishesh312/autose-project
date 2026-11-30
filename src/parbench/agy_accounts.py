@@ -67,6 +67,12 @@ def _signed_in(p: Path) -> bool:
                                            str(kc)], capture_output=True, timeout=30).returncode == 0
 
 
+def any_free(pool: str = "gemini") -> bool:
+    """True if some signed-in account is not marked exhausted for `pool` (used to cut quota waits short)."""
+    now = time.time()
+    return any(_signed_in(p) and _until(p, pool) <= now for p in profiles())
+
+
 def quota_pool(model: str) -> str:
     """Antigravity's quota pool for a model id: "gemini" or "other" (Claude and GPT models share one pool)."""
     return "gemini" if model.lower().startswith("gemini") else "other"

@@ -106,13 +106,14 @@ def service_error(parsed: ParsedRun, r) -> str | None:
     return tail if _CONN.search(tail) else None
 
 
-def _sleep_wall(seconds: float) -> None:
+def _sleep_wall(seconds: float, stop_early: Callable[[], bool] | None = None) -> None:
     """Sleep by the wall clock: time.sleep stops counting while a Mac sleeps, which made quota waits overrun the
-    reset time by however long the laptop slept."""
+    reset time by however long the laptop slept. `stop_early` (checked every 30 s) ends the wait sooner, e.g. as
+    soon as another agy account's quota has reset."""
     end = time.time() + seconds
     for _ in range(int(seconds // 30) + 2):  # bounded: never loops forever if the clock is mocked in tests
         left = end - time.time()
-        if left <= 0:
+        if left <= 0 or (stop_early is not None and stop_early()):
             break
         time.sleep(min(left, 30))
 
@@ -244,7 +245,11 @@ def run_agent(
             )
             rec.usage_failed_attempts = rec.usage_failed_attempts + delta
             rec.infra_wait_s += wait
-            _sleep_wall(wait)
+            early = None
+            if getattr(harness, "switch_account", None) is not None:  # agy: stop waiting once any account is free
+                pool = agy_accounts.quota_pool(model.model)
+                early = lambda: agy_accounts.any_free(pool)  # noqa: E731
+            _sleep_wall(wait, early)
             deadline += wait
             current_prompt = (render("nudge", reason="a temporary service error interrupted you", repo=c.repo)
                               if session else prompt)
