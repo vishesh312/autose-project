@@ -1,0 +1,182 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..7755cb4 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -363,6 +363,7 @@ class InternationalizationExtension(Extension):
+         plural_expr_assignment: t.Optional[nodes.Assign] = None
+         variables: t.Dict[str, nodes.Expr] = {}
+         trimmed = None
++        orig_variables: t.Dict[str, nodes.Expr] = {}
+         while parser.stream.current.type != "block_end":
+             if variables:
+                 parser.stream.expect("comma")
+@@ -389,6 +390,8 @@ class InternationalizationExtension(Extension):
+             else:
+                 variables[token.value] = var = nodes.Name(token.value, "load")
+ 
++            orig_variables[token.value] = var
++
+             if plural_expr is None:
+                 if isinstance(var, nodes.Call):
+                     plural_expr = nodes.Name("_trans", "load")
+@@ -439,6 +442,10 @@ class InternationalizationExtension(Extension):
+         for name in referenced:
+             if name not in variables:
+                 variables[name] = nodes.Name(name, "load")
++            if name not in orig_variables:
++                orig_variables[name] = variables[name]
++
++        self._validate_trans_variables(orig_variables, parser, lineno)
+ 
+         if not have_plural:
+             plural_expr = None
+@@ -466,6 +473,69 @@ class InternationalizationExtension(Extension):
+         else:
+             return node
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        import keyword
++
++        reserved_names = {"gettext", "ngettext", "pgettext", "npgettext", "_"}
++        for name, expr in variables.items():
++            if not name.isidentifier() or keyword.iskeyword(name):
++                parser.fail(
++                    f"Invalid variable name {name!r}. Variable names must be valid Python identifiers.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in reserved_names:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation function names.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        expr_lineno = getattr(expr, "lineno", lineno) or lineno
++
++        if isinstance(expr, (nodes.TemplateData, nodes.Output)):
++            parser.fail(
++                f"Variable {name!r} uses invalid expression type {type(expr).__name__} (template data / output nodes are not allowed in translation contexts).",
++                expr_lineno,
++                exc=TemplateSyntaxError,
++            )
++
++        if isinstance(expr, nodes.Call):
++            if not isinstance(expr.node, nodes.Name):
++                parser.fail(
++                    f"Variable {name!r} uses complex nested expressions that cannot be used in translation contexts.",
++                    expr_lineno,
++                    exc=TemplateSyntaxError,
++                )
++            return
++
++        allowed_node_types = (
++            nodes.Const,
++            nodes.Name,
++            nodes.Getattr,
++            nodes.Filter,
++            nodes.Test,
++        )
++        if not isinstance(expr, allowed_node_types):
++            parser.fail(
++                f"Variable {name!r} uses complex nested expressions ({type(expr).__name__}) that cannot be serialized or used in translation contexts.",
++                expr_lineno,
++                exc=TemplateSyntaxError,
++            )
++
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 
+diff --git a/tests/test_ext.py b/tests/test_ext.py
+index b54e905..00f860d 100644
+--- a/tests/test_ext.py
++++ b/tests/test_ext.py
+@@ -8,6 +8,7 @@ from jinja2 import Environment
+ from jinja2 import nodes
+ from jinja2 import pass_context
+ from jinja2.exceptions import TemplateAssertionError
++from jinja2.exceptions import TemplateSyntaxError
+ from jinja2.ext import Extension
+ from jinja2.lexer import count_newlines
+ from jinja2.lexer import Token
+@@ -466,6 +467,67 @@ class TestInternationalization:
+         ]
+ 
+ 
++    def test_trans_variable_validation(self):
++        # Valid cases: literals, name, call with Name func, getattr, filter, test
++        i18n_env.from_string("{% trans a='hello', b=123, c=True, d=x, e=f(), g=h.i, j=k|upper, l=m is defined %}test{% endtrans %}")
++        i18n_env.from_string("{% trans trimmed x=1 %}{{ x }}{% endtrans %}")
++        i18n_env.from_string("{% trans count=1 %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %}")
++
++        # Invalid variable name - Python keyword
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            i18n_env.from_string("{% trans class=1 %}test{% endtrans %}")
++        assert "Invalid variable name" in str(exc_info.value)
++        assert "Python identifiers" in str(exc_info.value)
++        assert "class" in str(exc_info.value)
++
++        # Invalid variable name - direct call to _validate_trans_variables
++        from jinja2.parser import Parser
++        ext = i18n_env.extensions["jinja2.ext.InternationalizationExtension"]
++        mock_parser = Parser(i18n_env, "")
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            ext._validate_trans_variables({"123invalid": nodes.Const(1)}, mock_parser, 1)
++        assert "Invalid variable name" in str(exc_info.value)
++        assert "Python identifiers" in str(exc_info.value)
++        assert "123invalid" in str(exc_info.value)
++
++        # Reserved translation function names: gettext, ngettext, pgettext, npgettext, _
++        for reserved in ("gettext", "ngettext", "pgettext", "npgettext", "_"):
++            with pytest.raises(TemplateSyntaxError) as exc_info:
++                i18n_env.from_string(f"{{% trans {reserved}=1 %}}test{{% endtrans %}}")
++            assert "conflicts with translation function names" in str(exc_info.value)
++            assert reserved in str(exc_info.value)
++
++            with pytest.raises(TemplateSyntaxError) as exc_info:
++                i18n_env.from_string(f"{{% trans %}}{{{{ {reserved} }}}}{{% endtrans %}}")
++            assert "conflicts with translation function names" in str(exc_info.value)
++            assert reserved in str(exc_info.value)
++
++        # Inappropriate expression types: binop, complex nested call, etc.
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            i18n_env.from_string("{% trans x=1+1 %}{{ x }}{% endtrans %}")
++        assert "template data" in str(exc_info.value) or "translation contexts" in str(exc_info.value)
++        assert "x" in str(exc_info.value)
++
++        # Complex call (calling an attribute/method)
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            i18n_env.from_string("{% trans x=foo.bar() %}{{ x }}{% endtrans %}")
++        assert "translation contexts" in str(exc_info.value)
++        assert "x" in str(exc_info.value)
++
++        # Explicit TemplateData or Output expression validation
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            ext._validate_trans_expression("bad_data", nodes.TemplateData("data"), mock_parser, 1)
++        assert "template data" in str(exc_info.value)
++        assert "translation contexts" in str(exc_info.value)
++        assert "bad_data" in str(exc_info.value)
++
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            ext._validate_trans_expression("bad_output", nodes.Output([]), mock_parser, 1)
++        assert "template data" in str(exc_info.value)
++        assert "translation contexts" in str(exc_info.value)
++        assert "bad_output" in str(exc_info.value)
++
++
+ class TestScope:
+     def test_basic_scope_behavior(self):
+         # This is what the old with statement compiled down to
