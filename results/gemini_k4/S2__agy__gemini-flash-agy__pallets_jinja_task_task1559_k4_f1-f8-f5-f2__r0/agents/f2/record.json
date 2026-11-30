@@ -1,0 +1,134 @@
+{
+  "agent_id": "f2",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    2
+  ],
+  "started": 1796021539.271607,
+  "ended": 1796040922.535168,
+  "busy_s": 13137.34106707573,
+  "usage": {
+    "input": 29366331,
+    "cached_input": 28391943,
+    "cache_write": 0,
+    "output": 51937,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 396
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 10683926,
+    "cached_input": 10280224,
+    "cache_write": 0,
+    "output": 18318,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 169
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 2,
+  "infra_wait_s": 7200.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1,
+    2
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 307,
+    "read": 79,
+    "edit": 8,
+    "other": 1
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796021539.274548,
+      "ended": 1796022311.175916,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 10683926,
+        "cached_input": 10280224,
+        "cache_write": 0,
+        "output": 18318,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 169
+      },
+      "num_turns": 1,
+      "session_id": "247c6de3-53cd-4fc6-948f-4aa2461e7014",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 152h4m9s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 1,
+      "started": 1796028556.867583,
+      "ended": 1796028569.886467,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 2,
+      "session_id": "247c6de3-53cd-4fc6-948f-4aa2461e7014",
+      "nudge_reason": "account_switch_to_2",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 150h19m51s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 2,
+      "started": 1796028570.1074429,
+      "ended": 1796040922.528258,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 18682405,
+        "cached_input": 18111719,
+        "cache_write": 0,
+        "output": 33619,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 227
+      },
+      "num_turns": 1,
+      "session_id": "3b68c113-356b-45ff-a172-3866a96304d2",
+      "nudge_reason": null,
+      "final_text_tail": "dated `InternationalizationExtension.parse()` to recognize and parse the `domain=\"string\"` parameter.\n   - Validated that the domain value is a string literal (raising `TemplateAssertionError` when non-string or variable expressions are passed).\n   - Handled duplicate `domain` specifications by raising `TemplateAssertionError`.\n   - Handled arbitrary parameter positioning alongside variables and trimming flags (`trimmed`/`notrimmed`).\n\n2. **Node Generation (`src/jinja2/ext.py`)**:\n   - Updated `_make_node()` to accept the parsed `domain` parameter.\n   - Generates calls to `dgettext(domain, singular)` for singular translations with a domain.\n   - Generates calls to `dngettext(domain, singular, plural, n)` for plural translations with a domain.\n   - Falls back to `gettext`/`ngettext` when no domain is specified.\n   - Supports variable formatting in both old-style and new-style gettext modes.\n\n3. **Global Callable Installation**:\n   - Added wrapper support (`_make_new_dgettext`, `_make_new_dngettext`) for newstyle gettext formatting.\n   - Updated `_install_callables()`, `_install()`, `_install_null()`, and `_uninstall()` to install and uninstall `dgettext` and `dngettext` in template globals.\n\n4. **Testing (`tests/test_ext.py`)**:\n   - Added tests covering singular and plural translations with domains across both standard and newstyle gettext environments, trimmed policy interactions, null translations, and assertion error validations for duplicate and non-string domain values.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

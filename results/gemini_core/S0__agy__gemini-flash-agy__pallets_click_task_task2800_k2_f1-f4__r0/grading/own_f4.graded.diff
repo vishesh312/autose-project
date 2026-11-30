@@ -1,0 +1,87 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..566bc63 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,14 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: An optional maximum time limit in seconds for
++        the :meth:`close` operations. If the timeout is exceeded, cleanup
++        operations are forcibly terminated to prevent hanging processes.
++        Must be a positive float value (> 0) if specified. Defaults to
++        ``None`` (no timeout).
++
++    .. versionchanged:: 8.2
++        Added the ``cleanup_timeout`` parameter.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +288,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +436,20 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is None and parent is not None:
++            cleanup_timeout = parent.cleanup_timeout
++
++        if cleanup_timeout is not None:
++            try:
++                cleanup_timeout = float(cleanup_timeout)
++            except (ValueError, TypeError):
++                raise ValueError("cleanup_timeout must be a positive float (> 0).")
++            if cleanup_timeout <= 0:
++                raise ValueError("cleanup_timeout must be a positive float (> 0).")
++
++        #: The timeout for cleanup operations in seconds.
++        self.cleanup_timeout: float | None = cleanup_timeout
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -607,10 +630,37 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
+-        self._exit_stack.close()
++        old_stack = self._exit_stack
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++        if self.cleanup_timeout is not None:
++            import logging
++            import threading
++
++            exc: BaseException | None = None
++
++            def _cleanup() -> None:
++                nonlocal exc
++                try:
++                    old_stack.close()
++                except BaseException as e:
++                    exc = e
++
++            thread = threading.Thread(target=_cleanup, daemon=True)
++            thread.start()
++            thread.join(timeout=self.cleanup_timeout)
++
++            if thread.is_alive():
++                logger = logging.getLogger(__name__)
++                logger.warning(
++                    f"Context cleanup timed out after {self.cleanup_timeout} seconds."
++                )
++            elif exc is not None:
++                raise exc
++        else:
++            old_stack.close()
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``

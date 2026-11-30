@@ -1,0 +1,134 @@
+{
+  "agent_id": "f2",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    2
+  ],
+  "started": 1796021947.070695,
+  "ended": 1796040591.7450602,
+  "busy_s": 12397.991917848587,
+  "usage": {
+    "input": 15136084,
+    "cached_input": 14482237,
+    "cache_write": 0,
+    "output": 38439,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 255
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 4924297,
+    "cached_input": 4682960,
+    "cache_write": 0,
+    "output": 9561,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 94
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 2,
+  "infra_wait_s": 7200.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1,
+    2
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 199,
+    "other": 2,
+    "read": 41,
+    "edit": 12
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796021947.071358,
+      "ended": 1796022311.624158,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 4924297,
+        "cached_input": 4682960,
+        "cache_write": 0,
+        "output": 9561,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 94
+      },
+      "num_turns": 1,
+      "session_id": "33025806-1a8a-4600-8e90-d94178d5338f",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 152h4m8s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 1,
+      "started": 1796028558.144361,
+      "ended": 1796028568.228569,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 2,
+      "session_id": "33025806-1a8a-4600-8e90-d94178d5338f",
+      "nudge_reason": "account_switch_to_2",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 150h19m52s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 2,
+      "started": 1796028568.3859541,
+      "ended": 1796040591.740864,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 10211787,
+        "cached_input": 9799277,
+        "cache_write": 0,
+        "output": 28878,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 161
+      },
+      "num_turns": 1,
+      "session_id": "0d37f28c-10e1-4fe5-a468-60e7480012da",
+      "nudge_reason": null,
+      "final_text_tail": "xtension.parse`)**:\n   - Parses the `domain=\"string\"` parameter in `{% trans %}` tags.\n   - Validates that domain values are string literals; raises `TemplateAssertionError` if a variable or non-string literal is used.\n   - Raises `TemplateAssertionError` if `domain` is specified multiple times.\n   - Correctly handles parameter ordering with variables and trimming options (`trimmed`/`notrimmed`).\n\n2. **Node Generation (`InternationalizationExtension._make_node`)**:\n   - When a translation domain is provided:\n     - Generates calls to `dgettext(domain, message)` for singular forms.\n     - Generates calls to `dngettext(domain, singular, plural, n)` for plural forms.\n   - When no domain is provided, falls back to `gettext` and `ngettext`.\n\n3. **Callable & Translation Installation (`_install_callables`, `_install`, `_install_null`, `_uninstall`)**:\n   - Wrapped `dgettext` and `dngettext` functions are installed in the template environment globals.\n   - Supports new-style gettext formatting as well as fallback to default `gettext`/`ngettext` if domain-specific callables are omitted.\n   - Cleans up `dgettext` and `dngettext` globals during uninstall.\n\n4. **Tests**:\n   - Added unit and integration tests in [tests/test_ext.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-0n4sgv84/repo/tests/test_ext.py) covering domain support, pluralization, trimmed strings, variable expansion, duplicate domains, non-string domain errors, and new-style translations.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

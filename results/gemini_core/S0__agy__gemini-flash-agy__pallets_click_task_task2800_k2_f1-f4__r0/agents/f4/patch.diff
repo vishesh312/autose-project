@@ -1,0 +1,196 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..566bc63 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,14 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: An optional maximum time limit in seconds for
++        the :meth:`close` operations. If the timeout is exceeded, cleanup
++        operations are forcibly terminated to prevent hanging processes.
++        Must be a positive float value (> 0) if specified. Defaults to
++        ``None`` (no timeout).
++
++    .. versionchanged:: 8.2
++        Added the ``cleanup_timeout`` parameter.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +288,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +436,20 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is None and parent is not None:
++            cleanup_timeout = parent.cleanup_timeout
++
++        if cleanup_timeout is not None:
++            try:
++                cleanup_timeout = float(cleanup_timeout)
++            except (ValueError, TypeError):
++                raise ValueError("cleanup_timeout must be a positive float (> 0).")
++            if cleanup_timeout <= 0:
++                raise ValueError("cleanup_timeout must be a positive float (> 0).")
++
++        #: The timeout for cleanup operations in seconds.
++        self.cleanup_timeout: float | None = cleanup_timeout
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -607,10 +630,37 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
+-        self._exit_stack.close()
++        old_stack = self._exit_stack
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++        if self.cleanup_timeout is not None:
++            import logging
++            import threading
++
++            exc: BaseException | None = None
++
++            def _cleanup() -> None:
++                nonlocal exc
++                try:
++                    old_stack.close()
++                except BaseException as e:
++                    exc = e
++
++            thread = threading.Thread(target=_cleanup, daemon=True)
++            thread.start()
++            thread.join(timeout=self.cleanup_timeout)
++
++            if thread.is_alive():
++                logger = logging.getLogger(__name__)
++                logger.warning(
++                    f"Context cleanup timed out after {self.cleanup_timeout} seconds."
++                )
++            elif exc is not None:
++                raise exc
++        else:
++            old_stack.close()
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``
+diff --git a/tests/test_context.py b/tests/test_context.py
+index 5bd618b..bddc534 100644
+--- a/tests/test_context.py
++++ b/tests/test_context.py
+@@ -543,3 +543,73 @@ def test_propagate_opt_prefixes():
+     ctx = click.Context(click.Command("test2"), parent=parent)
+ 
+     assert ctx._opt_prefixes == {"-", "--", "!"}
++
++
++def test_cleanup_timeout_validation():
++    cmd = click.Command("test")
++
++    # Valid positive float/int values
++    ctx = click.Context(cmd, cleanup_timeout=5.0)
++    assert ctx.cleanup_timeout == 5.0
++
++    ctx = click.Context(cmd, cleanup_timeout=1)
++    assert ctx.cleanup_timeout == 1.0
++
++    ctx = click.Context(cmd, cleanup_timeout=None)
++    assert ctx.cleanup_timeout is None
++
++    # Invalid values: 0, negative, non-numeric strings
++    with pytest.raises(ValueError, match="positive float"):
++        click.Context(cmd, cleanup_timeout=0)
++
++    with pytest.raises(ValueError, match="positive float"):
++        click.Context(cmd, cleanup_timeout=-1.5)
++
++    with pytest.raises(ValueError, match="positive float"):
++        click.Context(cmd, cleanup_timeout="invalid")
++
++
++def test_cleanup_timeout_inheritance():
++    cmd = click.Command("test")
++    parent = click.Context(cmd, cleanup_timeout=2.5)
++    child = click.Context(cmd, parent=parent)
++    assert child.cleanup_timeout == 2.5
++
++    # Child overrides parent
++    child_override = click.Context(cmd, parent=parent, cleanup_timeout=10.0)
++    assert child_override.cleanup_timeout == 10.0
++
++
++def test_cleanup_timeout_execution(caplog):
++    import time
++    import logging
++
++    cmd = click.Command("test")
++    ctx = click.Context(cmd, cleanup_timeout=0.05)
++
++    def slow_cleanup():
++        time.sleep(0.5)
++
++    ctx.call_on_close(slow_cleanup)
++
++    with caplog.at_level(logging.WARNING):
++        start = time.monotonic()
++        ctx.close()
++        duration = time.monotonic() - start
++
++    assert duration < 0.4
++    assert any("cleanup timed out" in record.message for record in caplog.records)
++
++
++def test_cleanup_normal_execution():
++    cmd = click.Command("test")
++    ctx = click.Context(cmd, cleanup_timeout=1.0)
++    called = []
++
++    def fast_cleanup():
++        called.append(True)
++
++    ctx.call_on_close(fast_cleanup)
++    ctx.close()
++    assert called == [True]
++
+diff --git a/tests/test_shell_completion.py b/tests/test_shell_completion.py
+index 3e7a2bd..1335bc2 100644
+--- a/tests/test_shell_completion.py
++++ b/tests/test_shell_completion.py
+@@ -414,3 +414,26 @@ def test_add_completion_class_decorator():
+     # Using `add_completion_class` as a decorator adds the new shell immediately
+     assert "mysh" in click.shell_completion._available_shells
+     assert click.shell_completion._available_shells["mysh"] is MyshComplete
++
++
++def test_completion_cleanup_timeout():
++    import time
++
++    def slow_cleanup():
++        time.sleep(0.5)
++
++    def complete(ctx, param, incomplete):
++        ctx.call_on_close(slow_cleanup)
++        return ["val1", "val2"]
++
++    cli = Command("cli", params=[Argument("x", shell_complete=complete)])
++    comp = ShellComplete(cli, {"cleanup_timeout": 0.05}, cli.name, "_CLICK_COMPLETE")
++
++    start = time.monotonic()
++    words = [c.value for c in comp.get_completions([], "")]
++    duration = time.monotonic() - start
++
++    assert words == ["val1", "val2"]
++    # Verify timeout was enforced (did not wait 0.5s)
++    assert duration < 0.4
++

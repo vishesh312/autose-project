@@ -1,0 +1,296 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..8a7994e 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -71,6 +71,28 @@ class BaseLoader:
+     #: .. versionadded:: 2.4
+     has_source_access = True
+ 
++    def __init__(self) -> None:
++        self._aliases: t.Dict[str, str] = {}
++
++    def add_alias(self, alias: str, target: str) -> None:
++        """Add an alias mapping alias name to target template name."""
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        self._aliases[alias] = target
++
++    def remove_alias(self, alias: str) -> None:
++        """Remove an alias if it exists."""
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        self._aliases.pop(alias, None)
++
++    def _resolve_alias(self, template: str) -> str:
++        """Resolve a template name to its aliased target without chaining."""
++        aliases = getattr(self, "_aliases", None)
++        if aliases and template in aliases:
++            return aliases[template]
++        return template
++
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+@@ -95,6 +117,7 @@ class BaseLoader:
+             raise RuntimeError(
+                 f"{type(self).__name__} cannot provide access to the source"
+             )
++        template = self._resolve_alias(template)
+         raise TemplateNotFound(template)
+ 
+     def list_templates(self) -> t.List[str]:
+@@ -124,6 +147,23 @@ class BaseLoader:
+         # with the filename and the uptodate function.
+         source, filename, uptodate = self.get_source(environment, name)
+ 
++        if hasattr(self, "_aliases") and name in self._aliases:
++            target = self._aliases[name]
++            orig_uptodate = uptodate
++
++            def alias_uptodate() -> bool:
++                if (
++                    not hasattr(self, "_aliases")
++                    or name not in self._aliases
++                    or self._aliases[name] != target
++                ):
++                    return False
++                if orig_uptodate is not None:
++                    return orig_uptodate()
++                return True
++
++            uptodate = alias_uptodate
++
+         # try to load the code from the bytecode cache if there is a
+         # bytecode cache configured.
+         bcc = environment.bytecode_cache
+@@ -191,6 +231,7 @@ class FileSystemLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
++        template = self._resolve_alias(template)
+         pieces = split_template_path(template)
+         for searchpath in self.searchpath:
+             filename = os.path.join(searchpath, *pieces)
+@@ -326,6 +367,7 @@ class PackageLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         p = os.path.join(self._template_root, *split_template_path(template))
+         up_to_date: t.Optional[t.Callable[[], bool]]
+ 
+@@ -407,6 +449,7 @@ class DictLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, None, t.Callable[[], bool]]:
++        template = self._resolve_alias(template)
+         if template in self.mapping:
+             source = self.mapping[template]
+             return source, None, lambda: source == self.mapping.get(template)
+@@ -450,6 +493,7 @@ class FunctionLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         rv = self.load_func(template)
+ 
+         if rv is None:
+@@ -493,13 +537,14 @@ class PrefixLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+-        loader, name = self.get_loader(template)
++        resolved = self._resolve_alias(template)
++        loader, name = self.get_loader(resolved)
+         try:
+             return loader.get_source(environment, name)
+         except TemplateNotFound as e:
+             # re-raise the exception with the correct filename here.
+             # (the one that includes the prefix)
+-            raise TemplateNotFound(template) from e
++            raise TemplateNotFound(resolved) from e
+ 
+     @internalcode
+     def load(
+@@ -508,13 +553,32 @@ class PrefixLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
+-        loader, local_name = self.get_loader(name)
++        resolved = self._resolve_alias(name)
++        loader, local_name = self.get_loader(resolved)
+         try:
+-            return loader.load(environment, local_name, globals)
++            tmpl = loader.load(environment, local_name, globals)
+         except TemplateNotFound as e:
+             # re-raise the exception with the correct filename here.
+             # (the one that includes the prefix)
+-            raise TemplateNotFound(name) from e
++            raise TemplateNotFound(resolved) from e
++
++        if hasattr(self, "_aliases") and name in self._aliases:
++            target = self._aliases[name]
++            orig_uptodate = tmpl._uptodate
++
++            def alias_uptodate() -> bool:
++                if (
++                    not hasattr(self, "_aliases")
++                    or name not in self._aliases
++                    or self._aliases[name] != target
++                ):
++                    return False
++                if orig_uptodate is not None:
++                    return orig_uptodate()
++                return True
++
++            tmpl._uptodate = alias_uptodate
++        return tmpl
+ 
+     def list_templates(self) -> t.List[str]:
+         result = []
+@@ -544,6 +608,7 @@ class ChoiceLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        template = self._resolve_alias(template)
+         for loader in self.loaders:
+             try:
+                 return loader.get_source(environment, template)
+@@ -558,12 +623,30 @@ class ChoiceLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        resolved = self._resolve_alias(name)
+         for loader in self.loaders:
+             try:
+-                return loader.load(environment, name, globals)
++                tmpl = loader.load(environment, resolved, globals)
++                if hasattr(self, "_aliases") and name in self._aliases:
++                    target = self._aliases[name]
++                    orig_uptodate = tmpl._uptodate
++
++                    def alias_uptodate() -> bool:
++                        if (
++                            not hasattr(self, "_aliases")
++                            or name not in self._aliases
++                            or self._aliases[name] != target
++                        ):
++                            return False
++                        if orig_uptodate is not None:
++                            return orig_uptodate()
++                        return True
++
++                    tmpl._uptodate = alias_uptodate
++                return tmpl
+             except TemplateNotFound:
+                 pass
+-        raise TemplateNotFound(name)
++        raise TemplateNotFound(resolved)
+ 
+     def list_templates(self) -> t.List[str]:
+         found = set()
+@@ -630,6 +713,7 @@ class ModuleLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        name = self._resolve_alias(name)
+         key = self.get_template_key(name)
+         module = f"{self.package_name}.{key}"
+         mod = getattr(self.module, module, None)
+diff --git a/tests/test_loader.py b/tests/test_loader.py
+index b300c8f..5db72e7 100644
+--- a/tests/test_loader.py
++++ b/tests/test_loader.py
+@@ -401,3 +401,92 @@ def test_pep_451_import_hook():
+         assert "test.html" in package_loader.list_templates()
+     finally:
+         sys.meta_path[:] = before
++
++
++def test_template_path_aliasing():
++    # Basic usage example from PR description
++    loader = loaders.DictLoader({"template.html": "Hello {{ name }}!"})
++    loader.add_alias("main.html", "template.html")
++    loader.add_alias("index.html", "template.html")
++
++    env = Environment(loader=loader)
++    # All three should work identically
++    t1 = env.get_template("template.html")
++    t2 = env.get_template("main.html")
++    t3 = env.get_template("index.html")
++
++    assert t1.render(name="World") == "Hello World!"
++    assert t2.render(name="World") == "Hello World!"
++    assert t3.render(name="World") == "Hello World!"
++
++    # Alias removal
++    loader.remove_alias("main.html")
++    # Now 'main.html' should raise TemplateNotFound
++    with pytest.raises(TemplateNotFound) as exc_info:
++        env.get_template("main.html")
++    assert exc_info.value.name == "main.html"
++
++    # Still accessible via other alias and original
++    assert env.get_template("template.html").render(name="World") == "Hello World!"
++    assert env.get_template("index.html").render(name="World") == "Hello World!"
++
++    # Error handling: alias pointing to nonexistent template
++    loader.add_alias("broken.html", "nonexistent.html")
++    with pytest.raises(TemplateNotFound) as exc_info:
++        env.get_template("broken.html")
++    assert exc_info.value.name == "nonexistent.html"
++
++    # Alias names can be empty strings or have special characters
++    loader.add_alias("", "template.html")
++    loader.add_alias("foo/bar:baz@123", "template.html")
++    assert env.get_template("").render(name="World") == "Hello World!"
++    assert env.get_template("foo/bar:baz@123").render(name="World") == "Hello World!"
++
++    # Aliases can be overwritten
++    loader.mapping = {"template.html": "Hello {{ name }}!", "other.html": "Bye {{ name }}!"}
++    loader.add_alias("index.html", "other.html")
++    assert env.get_template("index.html").render(name="World") == "Bye World!"
++
++    # remove_alias is safe to call with nonexistent alias names
++    loader.remove_alias("nonexistent_alias")
++
++    # No chaining: if A -> B and B -> C, then looking up A resolves to B (not C)
++    loader.add_alias("alias_b", "other.html")
++    loader.add_alias("alias_a", "alias_b")
++    # Because there is no template named "alias_b" in loader.mapping, looking up alias_a
++    # resolves once to "alias_b", which then fails to load as "alias_b".
++    with pytest.raises(TemplateNotFound) as exc_info:
++        env.get_template("alias_a")
++    assert exc_info.value.name == "alias_b"
++
++
++def test_alias_with_other_loaders(filesystem_loader, package_loader, choice_loader, prefix_loader):
++    # Test FileSystemLoader with alias
++    filesystem_loader.add_alias("my_test.html", "test.html")
++    env_fs = Environment(loader=filesystem_loader)
++    assert env_fs.get_template("my_test.html").render().strip() == "BAR"
++    filesystem_loader.remove_alias("my_test.html")
++    with pytest.raises(TemplateNotFound):
++        env_fs.get_template("my_test.html")
++
++    # Test PackageLoader with alias
++    package_loader.add_alias("alias_test.html", "test.html")
++    env_pkg = Environment(loader=package_loader)
++    assert env_pkg.get_template("alias_test.html").render().strip() == "BAR"
++
++    # Test ChoiceLoader with alias
++    choice_loader.add_alias("alias_dict.html", "justdict.html")
++    env_choice = Environment(loader=choice_loader)
++    assert env_choice.get_template("alias_dict.html").render().strip() == "BAR" or env_choice.get_template("alias_dict.html").render().strip() == "FOO"
++
++    # Test PrefixLoader with alias
++    prefix_loader.add_alias("aliased_a_test", "a/test.html")
++    env_prefix = Environment(loader=prefix_loader)
++    assert env_prefix.get_template("aliased_a_test").render().strip() == "BAR"
++
++    # Test FunctionLoader with alias
++    func_loader = loaders.FunctionLoader(lambda name: f"func:{name}" if name == "orig.html" else None)
++    func_loader.add_alias("aliased_func.html", "orig.html")
++    env_func = Environment(loader=func_loader)
++    assert env_func.get_template("aliased_func.html").render() == "func:orig.html"
++
