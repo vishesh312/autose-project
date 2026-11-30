@@ -1,0 +1,111 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..a101cd5d 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,8 +1,11 @@
+ import asyncio
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import json_repair
+ from jsonschema import ValidationError, validate
++import pydantic
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+ from dspy.adapters.types.base_type import Type
+@@ -261,6 +264,35 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except Exception:
++                try:
++                    repaired = json_repair.loads(data)
++                    if isinstance(repaired, (dict, list)):
++                        data = repaired
++                except Exception:
++                    pass
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++
++        if isinstance(data, list):
++            if all(isinstance(item, dict) and "name" in item and "args" in item for item in data):
++                return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..8a0f29ab 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -457,3 +457,54 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_tool_calls_validate_input():
++    # 1. Dict with tool_calls
++    canonical_dict = {"tool_calls": [{"name": "foo", "args": {"x": 1}}]}
++    assert ToolCalls.validate_input(canonical_dict) == canonical_dict
++
++    # 2. Single object without outer tool_calls key
++    single_dict = {"name": "foo", "args": {"x": 1}}
++    assert ToolCalls.validate_input(single_dict) == {"tool_calls": [single_dict]}
++
++    # 3. Bare list of tool-call objects
++    bare_list = [{"name": "foo", "args": {"x": 1}}, {"name": "bar", "args": {"y": 2}}]
++    assert ToolCalls.validate_input(bare_list) == {"tool_calls": bare_list}
++
++    # 4. JSON string formats
++    json_canonical = '{"tool_calls": [{"name": "foo", "args": {"x": 1}}]}'
++    assert ToolCalls.validate_input(json_canonical) == canonical_dict
++
++    json_single = '{"name": "foo", "args": {"x": 1}}'
++    assert ToolCalls.validate_input(json_single) == {"tool_calls": [single_dict]}
++
++    json_list = '[{"name": "foo", "args": {"x": 1}}, {"name": "bar", "args": {"y": 2}}]'
++    assert ToolCalls.validate_input(json_list) == {"tool_calls": bare_list}
++
++    # Plain JSON string (not tool calls) returns parsed dict/list
++    json_plain_dict = '{"key": "value"}'
++    assert ToolCalls.validate_input(json_plain_dict) == {"key": "value"}
++
++    json_plain_list = '[1, 2, 3]'
++    assert ToolCalls.validate_input(json_plain_list) == [1, 2, 3]
++
++    # Non-JSON string returns original string unchanged
++    non_json = "plain text that cannot be parsed as JSON"
++    assert ToolCalls.validate_input(non_json) == non_json
++
++    # 5. Instantiation / model_validate normalization
++    tc_single = ToolCalls.model_validate(single_dict)
++    assert len(tc_single.tool_calls) == 1
++    assert tc_single.tool_calls[0].name == "foo"
++    assert tc_single.tool_calls[0].args == {"x": 1}
++
++    tc_list = ToolCalls.model_validate(bare_list)
++    assert len(tc_list.tool_calls) == 2
++    assert tc_list.tool_calls[0].name == "foo"
++    assert tc_list.tool_calls[1].name == "bar"
++
++    tc_json = ToolCalls.model_validate(json_single)
++    assert len(tc_json.tool_calls) == 1
++    assert tc_json.tool_calls[0].name == "foo"
++

@@ -1,0 +1,179 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..f4d0e801 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,8 +1,14 @@
++import ast
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import json_repair
+ from jsonschema import ValidationError, validate
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
++import pydantic
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+ from dspy.adapters.types.base_type import Type
+@@ -254,13 +260,87 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_args(val: Any) -> Any:
++    """Canonicalize arguments for stable fingerprinting.
++
++    - Sort keys in dicts recursively.
++    - Convert tuples to lists for consistency.
++    - Ensure numeric and boolean values remain as proper Python types.
++    - Strip leading/trailing whitespace from string values.
++    - Leave semantics unchanged (no type coercion beyond trimming strings).
++    """
++    if isinstance(val, dict):
++        return {k: canonicalize_args(v) for k, v in sorted(val.items())}
++    elif isinstance(val, (list, tuple)):
++        return [canonicalize_args(item) for item in val]
++    elif isinstance(val, str):
++        return val.strip()
++    return val
++
++
++def compute_tool_call_fingerprint(name: str, args: dict[str, Any]) -> tuple[str, str]:
++    """Compute stable fingerprint and short id for a tool call."""
++    canonical_args = canonicalize_args(args)
++    obj = {"name": name, "args": canonical_args}
++    serialized = json.dumps(obj, sort_keys=True, separators=(",", ":"))
++    fp = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++    return fp, fp[:8]
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data):
++            super().__init__(**data)
++            fp, call_id = compute_tool_call_fingerprint(self.name, self.args)
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", call_id)
++
++        def __setattr__(self, name: str, value: Any) -> None:
++            if name in ("fingerprint", "id") and hasattr(self, name):
++                raise AttributeError(f"'{name}' is read-only")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 
++    @model_validator(mode="before")
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++        if isinstance(data, str):
++            data = parse_python_calls(data)
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except Exception:
++                try:
++                    repaired = json_repair.loads(data)
++                    if isinstance(repaired, (dict, list)):
++                        data = repaired
++                except Exception:
++                    pass
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++
++        if isinstance(data, list):
++            if all(isinstance(item, dict) and "name" in item and "args" in item for item in data):
++                return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -366,3 +446,71 @@ def convert_input_schema_to_tool_args(
+             arg_desc[name] += " (Required)"
+ 
+     return args, arg_types, arg_desc
++
++
++def _parse_literal_node(node: ast.AST) -> Any:
++    if isinstance(node, ast.Constant):
++        return node.value
++    elif isinstance(node, ast.UnaryOp):
++        if isinstance(node.op, (ast.UAdd, ast.USub)):
++            operand_val = _parse_literal_node(node.operand)
++            if isinstance(operand_val, (int, float, complex)) and not isinstance(operand_val, bool):
++                return +operand_val if isinstance(node.op, ast.UAdd) else -operand_val
++        raise ValueError("Only literal values are allowed.")
++    elif isinstance(node, (ast.List, ast.Tuple)):
++        return [_parse_literal_node(elt) for elt in node.elts]
++    elif isinstance(node, ast.Dict):
++        result_dict = {}
++        for k, v in zip(node.keys, node.values):
++            if k is None:
++                raise ValueError("Only literal values are allowed.")
++            key_val = _parse_literal_node(k)
++            if not isinstance(key_val, str):
++                raise ValueError("Dictionary keys must be strings.")
++            result_dict[key_val] = _parse_literal_node(v)
++        return result_dict
++    else:
++        raise ValueError("Only literal values are allowed.")
++
++
++def _extract_call_name(func_node: ast.AST) -> str:
++    if isinstance(func_node, ast.Name):
++        return func_node.id
++    elif isinstance(func_node, ast.Attribute):
++        curr = func_node.value
++        while isinstance(curr, ast.Attribute):
++            curr = curr.value
++        if not isinstance(curr, ast.Name):
++            raise ValueError("Unsupported function call target.")
++        return func_node.attr
++    else:
++        raise ValueError("Unsupported function call target.")
++
++
++def parse_python_calls(text: str) -> dict:
++    """Parse Python-style function call(s) and normalize to {'tool_calls': [{'name': ..., 'args': {...}}, ...]}."""
++    try:
++        tree = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Invalid Python syntax: {e}") from e
++
++    if not tree.body:
++        raise ValueError("No function calls found.")
++
++    calls = []
++    for stmt in tree.body:
++        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
++            raise ValueError("Only top-level call expressions are allowed.")
++        call_node = stmt.value
++        if call_node.args:
++            raise ValueError("Only keyword arguments supported; found positional.")
++        name = _extract_call_name(call_node.func)
++        args = {}
++        for kw in call_node.keywords:
++            if kw.arg is None:
++                raise ValueError("Only keyword arguments supported; found positional.")
++            args[kw.arg] = _parse_literal_node(kw.value)
++        calls.append({"name": name, "args": args})
++
++    return {"tool_calls": calls}
++

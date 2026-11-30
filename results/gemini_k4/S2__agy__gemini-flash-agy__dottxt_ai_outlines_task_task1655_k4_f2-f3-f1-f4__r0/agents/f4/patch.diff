@@ -1,0 +1,37 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..263b1ae 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -68,3 +68,10 @@ email = Regex(
+ isbn = Regex(
+     r"(?:ISBN(?:-1[03])?:? )?(?=[0-9X]{10}$|(?=(?:[0-9]+[- ]){3})[- 0-9X]{13}$|97[89][0-9]{10}$|(?=(?:[0-9]+[- ]){4})[- 0-9]{17}$)(?:97[89][- ]?)?[0-9]{1,5}[- ]?[0-9]+[- ]?[0-9]+[- ]?[0-9X]"
+ )
++
++# MAC Address
++# Matches standard 6-byte MAC addresses separated by colons or hyphens
++mac_address = Regex(
++    r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$|^(?:[0-9a-fA-F]{2}-){5}[0-9a-fA-F]{2}$"
++)
++
+diff --git a/tests/types/test_custom_types.py b/tests/types/test_custom_types.py
+index 691b681..973b859 100644
+--- a/tests/types/test_custom_types.py
++++ b/tests/types/test_custom_types.py
+@@ -23,6 +23,17 @@ from outlines.types.dsl import to_regex
+         (types.isbn, "9780596520687", True),
+         (types.isbn, "ISBN-10: 0-596-52068-9", True),
+         (types.isbn, "0-596-52068-9", True),
++        (types.mac_address, "01:23:45:67:89:AB", True),
++        (types.mac_address, "01:23:45:67:89:ab", True),
++        (types.mac_address, "CD-EF-01-23-45-67", True),
++        (types.mac_address, "cd-ef-01-23-45-67", True),
++        (types.mac_address, "01:23:45:67:89:ab:cd", False),
++        (types.mac_address, "01:23:45:67:89", False),
++        (types.mac_address, "01:23:45:67:89:AG", False),
++        (types.mac_address, "01-23-45-67-89:AB", False),
++        (types.mac_address, "01:23:45:67:89-AB", False),
++        (types.mac_address, "0123.4567.89ab", False),
++        (types.mac_address, "not a mac address", False),
+         (types.email, "eitan@gmail.com", True),
+         (types.email, "99@yahoo.com", True),
+         (types.email, "eitan@.gmail.com", False),

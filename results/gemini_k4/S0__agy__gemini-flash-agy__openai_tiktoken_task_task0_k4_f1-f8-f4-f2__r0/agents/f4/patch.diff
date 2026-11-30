@@ -1,0 +1,38 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..6b16636 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,8 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -110,6 +111,23 @@ class Encoding:
+         [27, 91, 437, 1659, 5239, 91, 29]
+         ```
+         """
++        if chunk_size is not None:
++            if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or chunk_size <= 0:
++                raise ValueError("chunk_size must be a positive integer")
++            chunks = (
++                [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++                if text
++                else [""]
++            )
++            return [
++                self.encode(
++                    chunk,
++                    allowed_special=allowed_special,
++                    disallowed_special=disallowed_special,
++                )
++                for chunk in chunks
++            ]
++
+         if allowed_special == "all":
+             allowed_special = self.special_tokens_set
+         if disallowed_special == "all":

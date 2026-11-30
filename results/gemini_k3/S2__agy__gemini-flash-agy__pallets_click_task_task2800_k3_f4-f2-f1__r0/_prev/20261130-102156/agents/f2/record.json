@@ -1,0 +1,156 @@
+{
+  "agent_id": "f2",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    2
+  ],
+  "started": 1796001484.1166358,
+  "ended": 1796010124.188698,
+  "busy_s": 959.0511176586151,
+  "usage": {
+    "input": 12731843,
+    "cached_input": 12126283,
+    "cache_write": 0,
+    "output": 18147,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 232
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 4144515,
+    "cached_input": 3908019,
+    "cache_write": 0,
+    "output": 6337,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 90
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 3,
+  "infra_wait_s": 14400.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1,
+    2
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 121,
+    "other": 2,
+    "read": 102,
+    "edit": 6
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796001484.117297,
+      "ended": 1796001906.96626,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 4144515,
+        "cached_input": 3908019,
+        "cache_write": 0,
+        "output": 6337,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 90
+      },
+      "num_turns": 1,
+      "session_id": "f89813c9-b6d7-4cd5-a19e-a583f4e6fd1a",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m13s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 1,
+      "started": 1796009107.04028,
+      "ended": 1796009116.2361479,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 2,
+      "session_id": "f89813c9-b6d7-4cd5-a19e-a583f4e6fd1a",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h44m4s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 2,
+      "started": 1796009596.905508,
+      "ended": 1796009604.200913,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 3,
+      "session_id": "f89813c9-b6d7-4cd5-a19e-a583f4e6fd1a",
+      "nudge_reason": "account_switch_to_2",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h35m56s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 3,
+      "started": 1796009604.441183,
+      "ended": 1796010124.152065,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 8587328,
+        "cached_input": 8218264,
+        "cache_write": 0,
+        "output": 11810,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 142
+      },
+      "num_turns": 1,
+      "session_id": "f4f0ab73-eee8-4430-9661-3aa9cd7a0ef2",
+      "nudge_reason": null,
+      "final_text_tail": "The `on_exit` callback parameter has been implemented to support custom context exit and cleanup hooks.\n\n### Summary of Changes\n1. **[Context.\\_\\_init\\_\\_](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-nf1m_3be/repo/src/click/core.py#L288)** & **[Context.close](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-nf1m_3be/repo/src/click/core.py#L614-L622)**:\n   - Added `on_exit: t.Callable[[Context], t.Any] | None = None` to `Context.__init__` and stored `self.on_exit`.\n   - In `Context.close()`, invoke `self.on_exit(self)` inside a try/except block to ensure any exceptions in the callback are safely caught and do not prevent normal context cleanup (`_exit_stack.close()`).\n2. **[Command.make_context](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-nf1m_3be/repo/src/click/core.py#L1139)**:\n   - Added `on_exit: t.Callable[[Context], t.Any] | None = None` parameter to `make_context` and forwarded it when instantiating `self.context_class`.\n3. **Tests**:\n   - Added unit tests in [tests/test_context.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-nf1m_3be/repo/tests/test_context.py#L548-L594) verifying `on_exit` execution with context inspection, registration via `make_context` and `Context.__init__`, and exception resilience during cleanup.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

@@ -1,0 +1,156 @@
+{
+  "agent_id": "f2",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    2
+  ],
+  "started": 1796001487.38067,
+  "ended": 1796009847.574413,
+  "busy_s": 769.0359597206116,
+  "usage": {
+    "input": 4461756,
+    "cached_input": 4095690,
+    "cache_write": 0,
+    "output": 18350,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 141
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 2503944,
+    "cached_input": 2299874,
+    "cache_write": 0,
+    "output": 9039,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 80
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 3,
+  "infra_wait_s": 14400.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1,
+    2
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 75,
+    "read": 33,
+    "other": 19,
+    "edit": 13
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796001487.381808,
+      "ended": 1796001992.9549499,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 2503944,
+        "cached_input": 2299874,
+        "cache_write": 0,
+        "output": 9039,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 80
+      },
+      "num_turns": 1,
+      "session_id": "bd0103fd-f586-42be-8575-16214d200d28",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h42m47s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 1,
+      "started": 1796009193.050358,
+      "ended": 1796009201.597018,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 2,
+      "session_id": "bd0103fd-f586-42be-8575-16214d200d28",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h42m38s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 2,
+      "started": 1796009592.254828,
+      "ended": 1796009600.881568,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 3,
+      "session_id": "bd0103fd-f586-42be-8575-16214d200d28",
+      "nudge_reason": "account_switch_to_2",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h35m59s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 3,
+      "started": 1796009601.017626,
+      "ended": 1796009847.307044,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 1957812,
+        "cached_input": 1795816,
+        "cache_write": 0,
+        "output": 9311,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 61
+      },
+      "num_turns": 1,
+      "session_id": "c2676ad8-4fba-445f-b857-0f2b77f2d89f",
+      "nudge_reason": null,
+      "final_text_tail": "T/parbench-host-h1_dvnti/repo/dspy/adapters/types/tool.py):\n   - Uses `ast.parse(text, mode=\"exec\")` to safely extract top-level call expressions.\n   - Accepts single or multiple calls (separated by newlines or semicolons) and preserves source order.\n   - Extracts the tool callee name (handling both `foo(...)` and `pkg.foo(...)`).\n   - Requires all arguments to be keyword-only, raising `\"Only keyword arguments supported; found positional.\"` if positional args are encountered.\n   - Safely parses literal values recursively (`Constant`, `Dict`, `List`, `Tuple` converted to list for JSON compatibility, and numeric unary operators like `-1`).\n   - Rejects non-literal expressions (variables, nested function calls, comprehensions, lambdas, etc.) with clear error messages (`\"Only literal values are allowed.\"`).\n   - Exported through `dspy.adapters.types`, `dspy.adapters`, and `dspy`.\n\n2. **Validation Routing in `ToolCalls.validate_input`**:\n   - Added a `model_validator(mode=\"before\")` to `ToolCalls` which routes input strings through `parse_python_calls()`, and passes list/dict/instance structures to the normal validation pipeline.\n\n3. **Unit Tests**:\n   - Added comprehensive tests in [test_tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-h1_dvnti/repo/tests/adapters/test_tool.py) covering single calls, multiple calls, semicolon delimiters, literal types, rejection of positional args/nested calls/variables, and string validation on `ToolCalls`.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

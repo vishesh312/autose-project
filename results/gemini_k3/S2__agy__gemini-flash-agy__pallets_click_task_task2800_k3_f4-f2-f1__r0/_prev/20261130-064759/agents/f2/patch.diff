@@ -1,0 +1,180 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..93354dd 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,8 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param on_exit: An optional callback function to invoke when the context
++        exits. The callback receives the context object as its parameter.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +282,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +430,10 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if on_exit is None and parent is not None:
++            on_exit = parent.on_exit
++
++        self.on_exit: t.Callable[[Context], t.Any] | None = on_exit
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -607,6 +614,11 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
++        if self.on_exit is not None:
++            try:
++                self.on_exit(self)
++            except Exception:
++                pass
+         self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+@@ -1123,6 +1135,7 @@ class Command:
+         info_name: str | None,
+         args: list[str],
+         parent: Context | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+         **extra: t.Any,
+     ) -> Context:
+         """This function when given an info name and arguments will kick
+@@ -1139,6 +1152,8 @@ class Command:
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
++        :param on_exit: an optional callback function to invoke when the context
++                        exits.
+         :param extra: extra keyword arguments forwarded to the context
+                       constructor.
+ 
+@@ -1149,7 +1164,13 @@ class Command:
+             if key not in extra:
+                 extra[key] = value
+ 
+-        ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
++        ctx = self.context_class(
++            self,
++            info_name=info_name,
++            parent=parent,
++            on_exit=on_exit,
++            **extra,
++        )
+ 
+         with ctx.scope(cleanup=False):
+             self.parse_args(ctx, args)
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..5e0de0d 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -557,7 +557,13 @@ def _resolve_context(
+                 if cmd is None:
+                     return ctx
+ 
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
++                ctx = cmd.make_context(
++                    name,
++                    args,
++                    parent=ctx,
++                    on_exit=ctx.on_exit,
++                    resilient_parsing=True,
++                )
+                 args = ctx._protected_args + ctx.args
+             else:
+                 sub_ctx = ctx
+@@ -572,6 +578,7 @@ def _resolve_context(
+                         name,
+                         args,
+                         parent=ctx,
++                        on_exit=ctx.on_exit,
+                         allow_extra_args=True,
+                         allow_interspersed_args=False,
+                         resilient_parsing=True,
+diff --git a/tests/test_context.py b/tests/test_context.py
+index 5bd618b..b1043a9 100644
+--- a/tests/test_context.py
++++ b/tests/test_context.py
+@@ -543,3 +543,72 @@ def test_propagate_opt_prefixes():
+     ctx = click.Context(click.Command("test2"), parent=parent)
+ 
+     assert ctx._opt_prefixes == {"-", "--", "!"}
++
++
++def test_on_exit_callback(runner):
++    called = []
++
++    def on_exit_cb(ctx):
++        called.append(ctx.info_name)
++
++    @click.command()
++    @click.pass_context
++    def cli(ctx):
++        called.append("body")
++
++    ctx = cli.make_context("my-cmd", [], on_exit=on_exit_cb)
++    with ctx:
++        ctx.command.invoke(ctx)
++
++    assert called == ["body", "my-cmd"]
++
++
++def test_on_exit_in_context_constructor():
++    called = []
++    cmd = click.Command("test")
++    ctx = click.Context(cmd, info_name="test", on_exit=lambda c: called.append(c.info_name))
++
++    with ctx:
++        pass
++
++    assert called == ["test"]
++
++
++def test_on_exit_exception_handled():
++    called = []
++
++    def failing_cb(ctx):
++        called.append("failing")
++        raise RuntimeError("Exit callback failure")
++
++    cmd = click.Command("test")
++    ctx = click.Context(cmd, on_exit=failing_cb)
++    with ctx:
++        called.append("inside")
++
++    assert called == ["inside", "failing"]
++
++
++def test_on_exit_subcommand_propagation():
++    called = []
++
++    def on_exit_cb(ctx):
++        called.append(ctx.info_name)
++
++    @click.group()
++    def cli():
++        pass
++
++    @cli.command()
++    def sub():
++        called.append("sub body")
++
++    from click.shell_completion import _resolve_context
++
++    ctx = _resolve_context(cli, {"on_exit": on_exit_cb}, "cli", ["sub"])
++    assert ctx.info_name == "sub"
++    with ctx:
++        pass
++
++    assert "sub" in called
++

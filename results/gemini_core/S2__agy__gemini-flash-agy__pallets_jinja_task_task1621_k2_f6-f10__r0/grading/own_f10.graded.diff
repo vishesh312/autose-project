@@ -1,0 +1,91 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..66ada4e 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -8,6 +8,7 @@ import typing as t
+ import weakref
+ import zipimport
+ from collections import abc
++from functools import wraps
+ from hashlib import sha1
+ from importlib import import_module
+ from types import ModuleType
+@@ -71,6 +72,78 @@ class BaseLoader:
+     #: .. versionadded:: 2.4
+     has_source_access = True
+ 
++    def __init_subclass__(cls, **kwargs: t.Any) -> None:
++        super().__init_subclass__(**kwargs)
++        for method_name in ("get_source", "load"):
++            if method_name in cls.__dict__:
++                orig = cls.__dict__[method_name]
++
++                def _make_wrapper(orig_method: t.Callable, meth_name: str) -> t.Callable:
++                    @wraps(orig_method)
++                    def wrapper(self: "BaseLoader", *args: t.Any, **kwargs: t.Any) -> t.Any:
++                        if getattr(self, "_in_alias_resolution", False):
++                            return orig_method(self, *args, **kwargs)
++                        self._in_alias_resolution = True
++                        try:
++                            orig_name: t.Optional[str] = None
++                            if len(args) >= 2:
++                                orig_name = args[1]
++                                resolved = self._resolve_alias(orig_name)
++                                args = (args[0], resolved) + args[2:]
++                            elif "template" in kwargs:
++                                orig_name = kwargs["template"]
++                                kwargs["template"] = self._resolve_alias(orig_name)
++                            elif "name" in kwargs:
++                                orig_name = kwargs["name"]
++                                kwargs["name"] = self._resolve_alias(orig_name)
++
++                            rv = orig_method(self, *args, **kwargs)
++
++                            aliases = getattr(self, "_aliases", None)
++                            if (
++                                meth_name == "get_source"
++                                and orig_name is not None
++                                and aliases
++                                and orig_name in aliases
++                            ):
++                                target = aliases[orig_name]
++                                source, filename, uptodate = rv
++
++                                def alias_uptodate() -> bool:
++                                    cur_aliases = getattr(self, "_aliases", None)
++                                    if not cur_aliases or cur_aliases.get(orig_name) != target:
++                                        return False
++                                    if uptodate is not None:
++                                        return uptodate()
++                                    return True
++
++                                return source, filename, alias_uptodate
++
++                            return rv
++                        finally:
++                            self._in_alias_resolution = False
++
++                    return wrapper
++
++                setattr(cls, method_name, _make_wrapper(orig, method_name))
++
++    def _resolve_alias(self, template: str) -> str:
++        aliases = getattr(self, "_aliases", None)
++        if aliases and template in aliases:
++            return aliases[template]
++        return template
++
++    def add_alias(self, alias: str, target: str) -> None:
++        """Add an alias mapping `alias` to `target`."""
++        if not hasattr(self, "_aliases"):
++            self._aliases: t.Dict[str, str] = {}
++        self._aliases[alias] = target
++
++    def remove_alias(self, alias: str) -> None:
++        """Remove `alias` mapping if present."""
++        if hasattr(self, "_aliases"):
++            self._aliases.pop(alias, None)
++
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:

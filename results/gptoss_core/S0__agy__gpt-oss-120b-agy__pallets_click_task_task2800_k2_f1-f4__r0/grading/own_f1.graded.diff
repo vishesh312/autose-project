@@ -1,0 +1,89 @@
+diff --git a/pytest.ini b/pytest.ini
+new file mode 100644
+index 0000000..2fccae9
+--- /dev/null
++++ b/pytest.ini
+@@ -0,0 +1,3 @@
++[pytest]
++filterwarnings =
++    ignore::pytest.PytestRemovedIn10Warning
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..b03ccdc 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -544,6 +544,7 @@ def _resolve_context(
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
++    # Initial context, will be closed when replaced by a subcommand context.
+     ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+     args = ctx._protected_args + ctx.args
+ 
+@@ -553,33 +554,53 @@ def _resolve_context(
+         if isinstance(command, Group):
+             if not command.chain:
+                 name, cmd, args = command.resolve_command(ctx, args)
+-
+                 if cmd is None:
+                     return ctx
+-
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
++                # Replace current context with subcommand context and close the old one.
++                parent_ctx = ctx
++                ctx = cmd.make_context(
++                    name,
++                    args,
++                    parent=parent_ctx,
++                    resilient_parsing=True,
++                )
++                parent_ctx.close()
+                 args = ctx._protected_args + ctx.args
+             else:
+-                sub_ctx = ctx
+-
++                # Chained groups: iterate through subcommands, ensuring proper cleanup.
++                original_ctx = ctx
++                last_ctx: Context | None = None
+                 while args:
+-                    name, cmd, args = command.resolve_command(ctx, args)
+-
++                    name, cmd, args = command.resolve_command(original_ctx, args)
+                     if cmd is None:
+-                        return ctx
+-
+-                    sub_ctx = cmd.make_context(
++                        break
++                    # Create a new context for this subcommand.
++                    new_ctx = cmd.make_context(
+                         name,
+                         args,
+-                        parent=ctx,
++                        parent=original_ctx,
+                         allow_extra_args=True,
+                         allow_interspersed_args=False,
+                         resilient_parsing=True,
+                     )
+-                    args = sub_ctx.args
++                    # Close the previous intermediate context.
++                    if last_ctx is not None:
++                        last_ctx.close()
++                    last_ctx = new_ctx
++                # Determine the context to use for completions.
++                if last_ctx is not None:
++                    ctx = last_ctx
++                    args = ctx._protected_args + ctx.args
++                else:
++                    ctx = original_ctx
++                    args = []
++                # Close the original chain group context if it is not the one we are returning.
++                if ctx is not original_ctx:
++                    original_ctx.close()
++                
++                
++                
+ 
+-                ctx = sub_ctx
+-                args = [*sub_ctx._protected_args, *sub_ctx.args]
+         else:
+             break
+ 

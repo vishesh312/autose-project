@@ -1,0 +1,141 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..fc66797b 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, Field, TypeAdapter, create_model
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,10 +256,50 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_args(val: Any) -> Any:
++    """Canonicalize arguments for stable fingerprinting.
++
++    - Sort keys in dictionaries recursively.
++    - Convert tuples to lists for consistency.
++    - Preserve numeric and boolean values as proper Python types.
++    - Strip leading and trailing whitespace from string values.
++    """
++    if isinstance(val, dict):
++        return {k: canonicalize_args(v) for k, v in sorted(val.items())}
++    if isinstance(val, (list, tuple)):
++        return [canonicalize_args(v) for v in val]
++    if isinstance(val, str):
++        return val.strip()
++    return val
++
++
++def compute_tool_call_fingerprint(name: str, args: dict[str, Any]) -> str:
++    """Compute deterministic SHA-256 fingerprint for a tool call."""
++    canonical_repr = {
++        "name": name,
++        "args": canonicalize_args(args),
++    }
++    canonical_json = json.dumps(canonical_repr, sort_keys=True, separators=(",", ":"))
++    return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = Field(default="", frozen=True)
++        id: str = Field(default="", frozen=True)
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            fp = compute_tool_call_fingerprint(self.name, self.args)
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", fp[:8])
++
++        def __setattr__(self, name: str, value: Any):
++            if name in ("fingerprint", "id") and hasattr(self, name):
++                raise AttributeError(f"{name} is read-only")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..aef7173c 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -457,3 +457,68 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_tool_call_deterministic_fingerprint():
++    """Test that identical tool calls with different key ordering or whitespace produce identical fingerprints."""
++    tc1 = ToolCalls.ToolCall(name="search", args={"query": "hello world", "limit": 10, "offset": 0})
++    tc2 = ToolCalls.ToolCall(name="search", args={"offset": 0, "limit": 10, "query": "  hello world  "})
++
++    assert tc1.fingerprint == tc2.fingerprint
++    assert tc1.id == tc2.id
++    assert len(tc1.fingerprint) == 64
++    assert len(tc1.id) == 8
++    assert tc1.id == tc1.fingerprint[:8]
++
++
++def test_tool_call_fingerprint_nested_and_types():
++    """Test that canonicalization preserves types and handles nested structures and tuples."""
++    tc1 = ToolCalls.ToolCall(
++        name="test_tool",
++        args={"tuple_arg": (1, 2, " a "), "nested": {"b": True, "a": 3.14}},
++    )
++    tc2 = ToolCalls.ToolCall(
++        name="test_tool",
++        args={"nested": {"a": 3.14, "b": True}, "tuple_arg": [1, 2, "a"]},
++    )
++
++    assert tc1.fingerprint == tc2.fingerprint
++    assert tc1.id == tc2.id
++
++    # Different tool name must result in different fingerprint
++    tc_diff_name = ToolCalls.ToolCall(
++        name="other_tool",
++        args={"tuple_arg": (1, 2, " a "), "nested": {"b": True, "a": 3.14}},
++    )
++    assert tc1.fingerprint != tc_diff_name.fingerprint
++    assert tc1.id != tc_diff_name.id
++
++
++def test_tool_call_fingerprint_readonly():
++    """Test that fingerprint and id attributes are read-only."""
++    tc = ToolCalls.ToolCall(name="search", args={"query": "hello"})
++
++    with pytest.raises(AttributeError):
++        tc.fingerprint = "tampered_fingerprint"
++
++    with pytest.raises(AttributeError):
++        tc.id = "tampered"
++
++    # Mutating args directly does not update fingerprint
++    tc.args["new_key"] = "new_val"
++    assert len(tc.fingerprint) == 64
++
++
++def test_tool_calls_from_dict_list_fingerprint():
++    """Test that ToolCalls.from_dict_list populates fingerprint and id on all calls."""
++    tool_calls_dicts = [
++        {"name": "search", "args": {"query": "hello"}},
++        {"name": "translate", "args": {"text": "world", "lang": "fr"}},
++    ]
++    tool_calls = ToolCalls.from_dict_list(tool_calls_dicts)
++
++    for tc in tool_calls.tool_calls:
++        assert isinstance(tc.fingerprint, str) and len(tc.fingerprint) == 64
++        assert isinstance(tc.id, str) and len(tc.id) == 8
++        assert tc.id == tc.fingerprint[:8]
++

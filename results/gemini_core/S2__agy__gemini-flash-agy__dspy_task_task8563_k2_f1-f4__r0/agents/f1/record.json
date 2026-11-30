@@ -1,0 +1,89 @@
+{
+  "agent_id": "f1",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    1
+  ],
+  "started": 1795984233.761216,
+  "ended": 1795984858.326775,
+  "busy_s": 624.4970049858093,
+  "usage": {
+    "input": 5720559,
+    "cached_input": 5421290,
+    "cache_write": 0,
+    "output": 16189,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 114
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 65,
+    "read": 21,
+    "other": 22,
+    "edit": 5
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795984233.762867,
+      "ended": 1795984858.259872,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 5720559,
+        "cached_input": 5421290,
+        "cache_write": 0,
+        "output": 16189,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 114
+      },
+      "num_turns": 1,
+      "session_id": "0dfc0f57-d5ab-425e-b80c-37855ca6ce6a",
+      "nudge_reason": null,
+      "final_text_tail": "I have implemented flexible parsing for `dspy.ToolCalls` to handle alternative LM output formats.\n\n### Summary of Changes\n\n1. **`ToolCalls.validate_input`** in [`dspy/adapters/types/tool.py`](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-5ga3eqgz/repo/dspy/adapters/types/tool.py#L265-L291):\n   - Added `@pydantic.model_validator(mode=\"before\")` on `ToolCalls.validate_input(cls, data: Any)`.\n   - **JSON String Handling**: For plain JSON strings, parses to dict or list using `json.loads`. Non-JSON strings that cannot be parsed are returned unchanged.\n   - **Single-Object Normalization**: If the parsed data is a dict with `\"name\"` and `\"args\"` keys (and no `\"tool_calls\"` key), wraps it into `{\"tool_calls\": [parsed_data]}`.\n   - **List Normalization**: If the parsed data is a list of dicts each having `\"name\"` and `\"args\"` keys, wraps it into `{\"tool_calls\": parsed_data}`.\n   - **Preserved Existing Canonical Behavior**: If `\"tool_calls\"` key is already present in a dict, returns it as-is.\n\n2. **Tests** in [`tests/adapters/test_tool.py`](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-5ga3eqgz/repo/tests/adapters/test_tool.py#L462-L525):\n   - Added unit tests covering canonical dicts, single-object dicts, bare lists of dicts, JSON strings (canonical, single object, bare list, other JSON structures), non-JSON strings, and existing `ToolCalls` instances.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

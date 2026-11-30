@@ -1,0 +1,56 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..ee6b0520 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, Field, TypeAdapter, create_model
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,10 +256,38 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_tool_args(args: Any) -> Any:
++    """Canonicalize tool call arguments.
++
++    Recursively sorts dictionary keys, converts tuples to lists,
++    and strips leading/trailing whitespace from string values while preserving
++    numeric and boolean values.
++    """
++    if isinstance(args, dict):
++        return {k: canonicalize_tool_args(v) for k, v in sorted(args.items())}
++    elif isinstance(args, (list, tuple)):
++        return [canonicalize_tool_args(v) for v in args]
++    elif isinstance(args, str):
++        return args.strip()
++    return args
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = Field(default="", frozen=True)
++        id: str = Field(default="", frozen=True)
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            if not self.fingerprint:
++                canonical_args = canonicalize_tool_args(self.args)
++                canonical_repr = {"args": canonical_args, "name": self.name}
++                serialized = json.dumps(canonical_repr, sort_keys=True, separators=(",", ":"))
++                fp = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++                object.__setattr__(self, "fingerprint", fp)
++                object.__setattr__(self, "id", fp[:8])
+ 
+     tool_calls: list[ToolCall]
+ 

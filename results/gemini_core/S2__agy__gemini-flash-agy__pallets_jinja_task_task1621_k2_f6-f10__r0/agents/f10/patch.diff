@@ -1,0 +1,165 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..66ada4e 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -8,6 +8,7 @@ import typing as t
+ import weakref
+ import zipimport
+ from collections import abc
++from functools import wraps
+ from hashlib import sha1
+ from importlib import import_module
+ from types import ModuleType
+@@ -71,6 +72,78 @@ class BaseLoader:
+     #: .. versionadded:: 2.4
+     has_source_access = True
+ 
++    def __init_subclass__(cls, **kwargs: t.Any) -> None:
++        super().__init_subclass__(**kwargs)
++        for method_name in ("get_source", "load"):
++            if method_name in cls.__dict__:
++                orig = cls.__dict__[method_name]
++
++                def _make_wrapper(orig_method: t.Callable, meth_name: str) -> t.Callable:
++                    @wraps(orig_method)
++                    def wrapper(self: "BaseLoader", *args: t.Any, **kwargs: t.Any) -> t.Any:
++                        if getattr(self, "_in_alias_resolution", False):
++                            return orig_method(self, *args, **kwargs)
++                        self._in_alias_resolution = True
++                        try:
++                            orig_name: t.Optional[str] = None
++                            if len(args) >= 2:
++                                orig_name = args[1]
++                                resolved = self._resolve_alias(orig_name)
++                                args = (args[0], resolved) + args[2:]
++                            elif "template" in kwargs:
++                                orig_name = kwargs["template"]
++                                kwargs["template"] = self._resolve_alias(orig_name)
++                            elif "name" in kwargs:
++                                orig_name = kwargs["name"]
++                                kwargs["name"] = self._resolve_alias(orig_name)
++
++                            rv = orig_method(self, *args, **kwargs)
++
++                            aliases = getattr(self, "_aliases", None)
++                            if (
++                                meth_name == "get_source"
++                                and orig_name is not None
++                                and aliases
++                                and orig_name in aliases
++                            ):
++                                target = aliases[orig_name]
++                                source, filename, uptodate = rv
++
++                                def alias_uptodate() -> bool:
++                                    cur_aliases = getattr(self, "_aliases", None)
++                                    if not cur_aliases or cur_aliases.get(orig_name) != target:
++                                        return False
++                                    if uptodate is not None:
++                                        return uptodate()
++                                    return True
++
++                                return source, filename, alias_uptodate
++
++                            return rv
++                        finally:
++                            self._in_alias_resolution = False
++
++                    return wrapper
++
++                setattr(cls, method_name, _make_wrapper(orig, method_name))
++
++    def _resolve_alias(self, template: str) -> str:
++        aliases = getattr(self, "_aliases", None)
++        if aliases and template in aliases:
++            return aliases[template]
++        return template
++
++    def add_alias(self, alias: str, target: str) -> None:
++        """Add an alias mapping `alias` to `target`."""
++        if not hasattr(self, "_aliases"):
++            self._aliases: t.Dict[str, str] = {}
++        self._aliases[alias] = target
++
++    def remove_alias(self, alias: str) -> None:
++        """Remove `alias` mapping if present."""
++        if hasattr(self, "_aliases"):
++            self._aliases.pop(alias, None)
++
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+diff --git a/tests/test_loader.py b/tests/test_loader.py
+index b300c8f..fa08c87 100644
+--- a/tests/test_loader.py
++++ b/tests/test_loader.py
+@@ -401,3 +401,69 @@ def test_pep_451_import_hook():
+         assert "test.html" in package_loader.list_templates()
+     finally:
+         sys.meta_path[:] = before
++
++
++def test_template_path_aliasing_basic(dict_loader):
++    loader = loaders.DictLoader({"template.html": "Hello {{ name }}!"})
++    loader.add_alias("main.html", "template.html")
++    loader.add_alias("index.html", "template.html")
++
++    env = Environment(loader=loader)
++    assert env.get_template("template.html").render(name="world") == "Hello world!"
++    assert env.get_template("main.html").render(name="world") == "Hello world!"
++    assert env.get_template("index.html").render(name="world") == "Hello world!"
++
++    # Alias removal
++    loader.remove_alias("main.html")
++    with pytest.raises(TemplateNotFound):
++        env.get_template("main.html")
++
++    # Error handling
++    loader.add_alias("broken.html", "nonexistent.html")
++    with pytest.raises(TemplateNotFound) as exc_info:
++        env.get_template("broken.html")
++    assert exc_info.value.name == "nonexistent.html"
++
++
++def test_template_path_aliasing_subclasses(filesystem_loader):
++    # Test on FileSystemLoader
++    filesystem_loader.add_alias("alias.html", "test.html")
++    env = Environment(loader=filesystem_loader)
++    assert env.get_template("alias.html").render().strip() == "BAR"
++    filesystem_loader.remove_alias("alias.html")
++    with pytest.raises(TemplateNotFound):
++        env.get_template("alias.html")
++
++
++def test_template_path_aliasing_no_chaining():
++    loader = loaders.DictLoader({"target.html": "Hello Target!"})
++    loader.add_alias("middle.html", "target.html")
++    loader.add_alias("start.html", "middle.html")
++
++    env = Environment(loader=loader)
++    # middle.html resolves to target.html
++    assert env.get_template("middle.html").render() == "Hello Target!"
++    # start.html resolves to middle.html, which is NOT a template in mapping -> TemplateNotFound("middle.html")
++    with pytest.raises(TemplateNotFound) as exc_info:
++        env.get_template("start.html")
++    assert exc_info.value.name == "middle.html"
++
++
++def test_template_path_aliasing_special_characters_and_overwrite():
++    loader = loaders.DictLoader({"t1.html": "T1", "t2.html": "T2"})
++    # Empty string alias
++    loader.add_alias("", "t1.html")
++    # Special character alias
++    loader.add_alias("foo/bar?#@! [test]", "t1.html")
++
++    env = Environment(loader=loader)
++    assert env.get_template("").render() == "T1"
++    assert env.get_template("foo/bar?#@! [test]").render() == "T1"
++
++    # Overwrite alias
++    loader.add_alias("", "t2.html")
++    assert env.get_template("").render() == "T2"
++
++    # Remove non-existent alias should not raise
++    loader.remove_alias("nonexistent_alias")
++

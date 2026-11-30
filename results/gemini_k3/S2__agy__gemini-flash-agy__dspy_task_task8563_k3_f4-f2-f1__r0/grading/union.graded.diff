@@ -1,0 +1,204 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..d9b24c78 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,14 @@
++import ast
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, Field, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,13 +259,85 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_tool_args(args: Any) -> Any:
++    """Canonicalize tool arguments recursively.
++
++    - Sort dict keys recursively.
++    - Convert tuples to lists.
++    - Strip leading/trailing whitespace from string values.
++    - Preserve numeric, boolean, and other types.
++    """
++    if isinstance(args, dict):
++        return {k: canonicalize_tool_args(v) for k, v in sorted(args.items())}
++    elif isinstance(args, (list, tuple)):
++        return [canonicalize_tool_args(item) for item in args]
++    elif isinstance(args, str):
++        return args.strip()
++    return args
++
++
++def compute_tool_call_fingerprint(name: str, args: dict[str, Any]) -> tuple[str, str]:
++    """Compute deterministic SHA-256 fingerprint and short id for a tool call."""
++    canonical_args = canonicalize_tool_args(args)
++    canonical_obj = {"name": name, "args": canonical_args}
++    serialized = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++    fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++    return fingerprint, fingerprint[:8]
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = Field(default="", frozen=True)
++        id: str = Field(default="", frozen=True)
++
++        def __init__(self, **data: Any):
++            name = data.get("name")
++            args = data.get("args")
++            if args is None:
++                args = {}
++                data["args"] = args
++            fingerprint = data.get("fingerprint")
++            if not fingerprint:
++                fingerprint, short_id = compute_tool_call_fingerprint(name, args)
++                data["fingerprint"] = fingerprint
++                data["id"] = short_id
++            elif not data.get("id"):
++                data["id"] = fingerprint[:8]
++            super().__init__(**data)
+ 
+     tool_calls: list[ToolCall]
+ 
++    @model_validator(mode="before")
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++        if isinstance(data, str):
++            return parse_python_calls(data)
++
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, TypeError):
++                return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        if isinstance(data, list):
++            if all(isinstance(item, dict) and "name" in item and "args" in item for item in data):
++                return {"tool_calls": data}
++            return data
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -366,3 +443,97 @@ def convert_input_schema_to_tool_args(
+             arg_desc[name] += " (Required)"
+ 
+     return args, arg_types, arg_desc
++
++
++def _parse_ast_literal(node: ast.AST) -> Any:
++    """Safely parse literal nodes from AST (Constant, Dict, List, Tuple, and UnaryOp on numbers)."""
++    if isinstance(node, ast.Constant):
++        return node.value
++
++    if isinstance(node, ast.UnaryOp):
++        operand_val = _parse_ast_literal(node.operand)
++        if isinstance(operand_val, bool) or not isinstance(operand_val, (int, float)):
++            raise ValueError("Unary operators are only allowed on numeric constants.")
++        if isinstance(node.op, ast.USub):
++            return -operand_val
++        elif isinstance(node.op, ast.UAdd):
++            return +operand_val
++        elif isinstance(node.op, ast.Invert):
++            if isinstance(operand_val, int):
++                return ~operand_val
++            raise ValueError("Bitwise invert (~) is only allowed on integers.")
++        else:
++            raise ValueError("Only literal values are allowed.")
++
++    if isinstance(node, ast.List):
++        return [_parse_ast_literal(elt) for elt in node.elts]
++
++    if isinstance(node, ast.Tuple):
++        # Convert tuples to lists for JSON compatibility
++        return [_parse_ast_literal(elt) for elt in node.elts]
++
++    if isinstance(node, ast.Dict):
++        result_dict = {}
++        for k, v in zip(node.keys, node.values):
++            if k is None:
++                raise ValueError("Dict unpacking (**kwargs) is not allowed; only literal values are allowed.")
++            key_val = _parse_ast_literal(k)
++            result_dict[key_val] = _parse_ast_literal(v)
++        return result_dict
++
++    raise ValueError("Only literal values are allowed.")
++
++
++def _extract_callee_name(node: ast.AST) -> str:
++    """Extract tool name from Call func (supports Name and Attribute)."""
++    if isinstance(node, ast.Name):
++        return node.id
++    elif isinstance(node, ast.Attribute):
++        return node.attr
++    else:
++        raise ValueError(f"Invalid function call target: {ast.dump(node)}")
++
++
++def parse_python_calls(text: str) -> dict[str, list[dict[str, Any]]]:
++    """Parse a string of Python-style function calls into a normalized dictionary format.
++
++    Expects one or more top-level call expressions with keyword-only arguments and literal values.
++    Returns:
++        {"tool_calls": [{"name": ..., "args": {...}}, ...]}
++    """
++    if not isinstance(text, str):
++        raise ValueError(f"Expected a string to parse, got {type(text).__name__}.")
++
++    text = text.strip()
++    if not text:
++        return {"tool_calls": []}
++
++    try:
++        tree = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Invalid Python syntax: {e}") from e
++
++    if not tree.body:
++        return {"tool_calls": []}
++
++    tool_calls = []
++    for stmt in tree.body:
++        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
++            raise ValueError("Only top-level call expressions are allowed.")
++
++        call = stmt.value
++        name = _extract_callee_name(call.func)
++
++        if call.args:
++            raise ValueError("Only keyword arguments supported; found positional.")
++
++        args = {}
++        for kw in call.keywords:
++            if kw.arg is None:
++                raise ValueError("Dictionary unpacking (**kwargs) is not allowed; only keyword arguments supported.")
++            args[kw.arg] = _parse_ast_literal(kw.value)
++
++        tool_calls.append({"name": name, "args": args})
++
++    return {"tool_calls": tool_calls}
++

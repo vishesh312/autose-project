@@ -1,0 +1,48 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf23..f68aa3236 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -75,12 +75,16 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        try:
++            decoded_bytes = base64.b64decode(self.image)
++        except Exception:
++            decoded_bytes = self.image
++            self.image = base64.b64encode(self.image)
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            guess = filetype.guess(decoded_bytes)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
+-
+         return self
+ 
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+diff --git a/llama-index-core/tests/base/llms/test_types.py b/llama-index-core/tests/base/llms/test_types.py
+index 1a7b7479d..7a7f84868 100644
+--- a/llama-index-core/tests/base/llms/test_types.py
++++ b/llama-index-core/tests/base/llms/test_types.py
+@@ -124,6 +124,19 @@ def test_image_block_resolve_image(png_1px: bytes, png_1px_b64: bytes):
+     assert isinstance(img, BytesIO)
+     assert img.read() == png_1px_b64
+ 
++    # Test when input image is already base64-encoded
++    b2 = ImageBlock(image=png_1px_b64)
++    assert b2.image == png_1px_b64
++    assert b2.image_mimetype == "image/png"
++
++    img2 = b2.resolve_image()
++    assert isinstance(img2, BytesIO)
++    assert img2.read() == png_1px
++
++    img2_b64 = b2.resolve_image(as_base64=True)
++    assert isinstance(img2_b64, BytesIO)
++    assert img2_b64.read() == png_1px_b64
++
+ 
+ def test_image_block_resolve_image_path(
+     tmp_path: Path, png_1px_b64: bytes, png_1px: bytes

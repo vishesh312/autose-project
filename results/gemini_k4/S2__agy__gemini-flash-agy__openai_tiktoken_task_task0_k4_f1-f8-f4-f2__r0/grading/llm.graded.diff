@@ -1,0 +1,233 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..01209c5 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -1,8 +1,9 @@
+ from __future__ import annotations
+ 
++import collections
+ import functools
+ from concurrent.futures import ThreadPoolExecutor
+-from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence
++from typing import TYPE_CHECKING, AbstractSet, Any, Collection, Literal, NoReturn, Sequence, overload
+ 
+ import regex
+ 
+@@ -76,13 +77,134 @@ class Encoding:
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+             return self._core_bpe.encode_ordinary(text)
+ 
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[False] = ...,
++        chunk_size: None = ...,
++        return_positions: Literal[False] = ...,
++    ) -> list[int]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[True],
++        chunk_size: None = ...,
++        return_positions: Literal[False] = ...,
++    ) -> tuple[list[int], dict[tuple[int, int], int]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[False] = ...,
++        chunk_size: None = ...,
++        return_positions: Literal[True],
++    ) -> tuple[list[int], list[int]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[True],
++        chunk_size: None = ...,
++        return_positions: Literal[True],
++    ) -> tuple[list[int], dict[tuple[int, int], int], list[int]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[False] = ...,
++        chunk_size: int,
++        return_positions: Literal[False] = ...,
++    ) -> list[list[int]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[True],
++        chunk_size: int,
++        return_positions: Literal[False] = ...,
++    ) -> list[tuple[list[int], dict[tuple[int, int], int]]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[False] = ...,
++        chunk_size: int,
++        return_positions: Literal[True],
++    ) -> list[tuple[list[int], list[int]]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: Literal[True],
++        chunk_size: int,
++        return_positions: Literal[True],
++    ) -> list[tuple[list[int], dict[tuple[int, int], int], list[int]]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        max_tokens: int | None = ...,
++        return_repeated_pattern: bool = ...,
++        chunk_size: int | None = ...,
++        return_positions: bool = ...,
++    ) -> Any: ...
++
+     def encode(
+         self,
+         text: str,
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        max_tokens: int | None = None,
++        return_repeated_pattern: bool = False,
++        chunk_size: int | None = None,
++        return_positions: bool = False,
++    ) -> Any:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -97,6 +219,10 @@ class Encoding:
+         - Setting `allowed_special` to "all" will cause this function to treat all text
+           corresponding to special tokens to be encoded as special tokens.
+ 
++        If `chunk_size` is specified, the input text will be divided into chunks of length
++        `chunk_size` (based on character count), and each chunk will be encoded separately,
++        returning a list of token lists (or a list of results if additional options are enabled).
++
+         ```
+         >>> enc.encode("hello world")
+         [31373, 995]
+@@ -110,6 +236,22 @@ class Encoding:
+         [27, 91, 437, 1659, 5239, 91, 29]
+         ```
+         """
++        if chunk_size is not None:
++            if not isinstance(chunk_size, int) or chunk_size <= 0:
++                raise ValueError("chunk_size must be a positive integer")
++            chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++            return [
++                self.encode(
++                    chunk,
++                    allowed_special=allowed_special,
++                    disallowed_special=disallowed_special,
++                    max_tokens=max_tokens,
++                    return_repeated_pattern=return_repeated_pattern,
++                    return_positions=return_positions,
++                )
++                for chunk in chunks
++            ]
++
+         if allowed_special == "all":
+             allowed_special = self.special_tokens_set
+         if disallowed_special == "all":
+@@ -121,7 +263,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +272,37 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        if max_tokens is not None and len(tokens) > max_tokens:
++            raise ValueError(
++                f"Number of tokens ({len(tokens)}) exceeds the maximum token limit ({max_tokens})."
++            )
++
++        patterns = None
++        if return_repeated_pattern:
++            pair_counts: collections.Counter[tuple[int, int]] = collections.Counter()
++            for i in range(len(tokens) - 1):
++                pair_counts[(tokens[i], tokens[i + 1])] += 1
++            patterns = dict(pair_counts.most_common(3))
++
++        positions = None
++        if return_positions:
++            token_bytes = self.decode_tokens_bytes(tokens)
++            text_len = 0
++            positions = []
++            for token in token_bytes:
++                positions.append(max(0, text_len - (0x80 <= token[0] < 0xC0)))
++                text_len += sum(1 for c in token if not 0x80 <= c < 0xC0)
++
++        if return_repeated_pattern and return_positions:
++            return tokens, patterns, positions
++        if return_repeated_pattern:
++            return tokens, patterns
++        if return_positions:
++            return tokens, positions
++
++        return tokens
+ 
+     def encode_to_numpy(
+         self,

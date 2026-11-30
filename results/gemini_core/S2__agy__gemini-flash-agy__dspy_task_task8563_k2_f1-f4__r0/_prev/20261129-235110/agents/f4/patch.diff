@@ -1,0 +1,129 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..8ac18bbb 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,11 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, Field, TypeAdapter, create_model
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -254,10 +256,38 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_args(data: Any) -> Any:
++    """Canonicalize arguments by sorting dict keys, converting tuples to lists,
++
++    and trimming whitespace from strings recursively.
++    """
++    if isinstance(data, dict):
++        return {k: canonicalize_args(v) for k, v in sorted(data.items())}
++    elif isinstance(data, (list, tuple)):
++        return [canonicalize_args(v) for v in data]
++    elif isinstance(data, str):
++        return data.strip()
++    return data
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = Field(default="", frozen=True)
++        id: str = Field(default="", frozen=True)
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            if not self.fingerprint:
++                canonical_repr = {
++                    "name": self.name,
++                    "args": canonicalize_args(self.args),
++                }
++                serialized = json.dumps(canonical_repr, sort_keys=True, separators=(",", ":"))
++                fp = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++                object.__setattr__(self, "fingerprint", fp)
++                object.__setattr__(self, "id", fp[:8])
+ 
+     tool_calls: list[ToolCall]
+ 
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..38c30f27 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -457,3 +457,68 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_tool_call_fingerprint_and_id():
++    """Test ToolCall fingerprint and id generation."""
++    tc1 = ToolCalls.ToolCall(name="search", args={"b": 2, "a": " hello "})
++    tc2 = ToolCalls.ToolCall(name="search", args={"a": "hello", "b": 2})
++
++    assert len(tc1.fingerprint) == 64
++    assert len(tc1.id) == 8
++    assert tc1.id == tc1.fingerprint[:8]
++    assert tc1.fingerprint == tc2.fingerprint
++    assert tc1.id == tc2.id
++
++    # Test nested and complex canonicalization
++    tc3 = ToolCalls.ToolCall(
++        name="complex",
++        args={
++            "tuple_arg": (1, " two ", True),
++            "nested_dict": {"z": 10, "a": "test  "},
++            "number": 42.5,
++            "boolean": False,
++        },
++    )
++    tc4 = ToolCalls.ToolCall(
++        name="complex",
++        args={
++            "boolean": False,
++            "nested_dict": {"a": "test", "z": 10},
++            "number": 42.5,
++            "tuple_arg": [1, "two", True],
++        },
++    )
++    assert tc3.fingerprint == tc4.fingerprint
++    assert tc3.id == tc4.id
++
++    # Test different names produce different fingerprints
++    tc5 = ToolCalls.ToolCall(name="different", args={"a": "hello", "b": 2})
++    assert tc1.fingerprint != tc5.fingerprint
++
++    # Test read-only / immutability
++    with pytest.raises(Exception):
++        tc1.fingerprint = "new_fingerprint"
++    with pytest.raises(Exception):
++        tc1.id = "new_id"
++
++
++def test_tool_calls_from_dict_list_fingerprint():
++    """Test ToolCalls.from_dict_list populates fingerprint and id."""
++    tool_calls = ToolCalls.from_dict_list(
++        [
++            {"name": "search", "args": {"query": " dspy  "}},
++            {"name": "translate", "args": {"target": "fr", "text": "hello"}},
++        ]
++    )
++
++    tc0 = tool_calls.tool_calls[0]
++    tc1 = tool_calls.tool_calls[1]
++
++    assert len(tc0.fingerprint) == 64
++    assert len(tc0.id) == 8
++    assert tc0.id == tc0.fingerprint[:8]
++
++    # Verify canonicalization worked on whitespace
++    expected_tc0 = ToolCalls.ToolCall(name="search", args={"query": "dspy"})
++    assert tc0.fingerprint == expected_tc0.fingerprint

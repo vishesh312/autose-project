@@ -1,0 +1,89 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..014e6ce 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -440,6 +440,17 @@ class InternationalizationExtension(Extension):
+             if name not in variables:
+                 variables[name] = nodes.Name(name, "load")
+ 
++        # In case a Call was replaced with Name("_trans", "load") in variables,
++        # restore the original expression for validation.
++        validation_variables = dict(variables)
++        if plural_expr_assignment is not None:
++            for k, v in validation_variables.items():
++                if isinstance(v, nodes.Name) and v.name == "_trans":
++                    validation_variables[k] = plural_expr_assignment.node
++                    break
++
++        self._validate_trans_variables(validation_variables, parser, lineno)
++
+         if not have_plural:
+             plural_expr = None
+         elif plural_expr is None:
+@@ -466,6 +477,66 @@ class InternationalizationExtension(Extension):
+         else:
+             return node
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate all variables used in a translation block."""
++        reserved_names = {"gettext", "ngettext", "pgettext", "npgettext", "_"}
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r}. Variable names must be valid Python identifiers.",
++                    lineno=lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in reserved_names:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation function names.",
++                    lineno=lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate an individual expression used in a translation block."""
++        if isinstance(expr, (nodes.TemplateData, nodes.Output)):
++            parser.fail(
++                f"Expression for {name!r} cannot be template data or output nodes in translation contexts.",
++                lineno=lineno,
++                exc=TemplateSyntaxError,
++            )
++        if isinstance(expr, nodes.Call):
++            if not isinstance(expr.node, nodes.Name):
++                parser.fail(
++                    f"Complex nested expressions or calls for {name!r} cannot be serialized for translation contexts.",
++                    lineno=lineno,
++                    exc=TemplateSyntaxError,
++                )
++        elif not isinstance(
++            expr,
++            (
++                nodes.Const,
++                nodes.Name,
++                nodes.Getattr,
++                nodes.Filter,
++                nodes.Test,
++            ),
++        ):
++            parser.fail(
++                f"Invalid expression type {type(expr).__name__} for {name!r}; cannot be serialized for translation contexts.",
++                lineno=lineno,
++                exc=TemplateSyntaxError,
++            )
++
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 

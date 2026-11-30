@@ -1,0 +1,167 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..07e5d87 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -363,6 +363,13 @@ class InternationalizationExtension(Extension):
+         plural_expr_assignment: t.Optional[nodes.Assign] = None
+         variables: t.Dict[str, nodes.Expr] = {}
+         trimmed = None
++
++        # check for optional translation context string token immediately after trans
++        translation_ctx: t.Optional[str] = None
++        if parser.stream.current.type == "string":
++            translation_ctx = parser.stream.current.value
++            next(parser.stream)
++
+         while parser.stream.current.type != "block_end":
+             if variables:
+                 parser.stream.expect("comma")
+@@ -459,6 +466,7 @@ class InternationalizationExtension(Extension):
+             plural_expr,
+             bool(referenced),
+             num_called_num and have_plural,
++            translation_ctx,
+         )
+         node.set_lineno(lineno)
+         if plural_expr_assignment is not None:
+@@ -514,6 +522,7 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr],
+         vars_referenced: bool,
+         num_called_num: bool,
++        context: t.Optional[str] = None,
+     ) -> nodes.Output:
+         """Generates a useful node from the data provided."""
+         newstyle = self.environment.newstyle_gettext  # type: ignore
+@@ -526,21 +535,28 @@ class InternationalizationExtension(Extension):
+             if plural:
+                 plural = plural.replace("%%", "%")
+ 
++        is_plural = plural_expr is not None
++        if context:
++            func_name = "npgettext" if is_plural else "pgettext"
++            func_args: t.List[nodes.Expr] = [nodes.Const(context)]
++        else:
++            func_name = "ngettext" if is_plural else "gettext"
++            func_args = []
++
+         # singular only:
+         if plural_expr is None:
+-            gettext = nodes.Name("gettext", "load")
+-            node = nodes.Call(gettext, [nodes.Const(singular)], [], None, None)
+-
++            func_args.append(nodes.Const(singular))
+         # singular and plural
+         else:
+-            ngettext = nodes.Name("ngettext", "load")
+-            node = nodes.Call(
+-                ngettext,
+-                [nodes.Const(singular), nodes.Const(plural), plural_expr],
+-                [],
+-                None,
+-                None,
+-            )
++            func_args.extend([nodes.Const(singular), nodes.Const(plural), plural_expr])
++
++        node = nodes.Call(
++            nodes.Name(func_name, "load"),
++            func_args,
++            [],
++            None,
++            None,
++        )
+ 
+         # in case newstyle gettext is used, the method is powerful
+         # enough to handle the variable expansion and autoescape
+diff --git a/tests/test_ext.py b/tests/test_ext.py
+index b54e905..b78a9d0 100644
+--- a/tests/test_ext.py
++++ b/tests/test_ext.py
+@@ -63,6 +63,8 @@ languages = {
+         "Apple": {None: "Apfel", "fruit": "Apple"},
+         "%(num)s apple": {None: "%(num)s Apfel", "fruit": "%(num)s Apple"},
+         "%(num)s apples": {None: "%(num)s Äpfel", "fruit": "%(num)s Apples"},
++        "%(count)s apple": {None: "%(count)s Apfel", "fruit": "%(count)s Apple"},
++        "%(count)s apples": {None: "%(count)s Äpfel", "fruit": "%(count)s Apples"},
+     }
+ }
+ 
+@@ -347,6 +349,38 @@ class TestInternationalization:
+         tmpl = i18n_env.get_template("stringformat.html")
+         assert tmpl.render(LANGUAGE="de", user_count=5) == "Benutzer: 5"
+ 
++    def test_trans_context(self):
++        tmpl = i18n_env.from_string('{% trans "fruit" %}Apple{% endtrans %}')
++        assert tmpl.render(LANGUAGE="de") == "Apple"
++
++        tmpl = i18n_env.from_string('{% trans %}Apple{% endtrans %}')
++        assert tmpl.render(LANGUAGE="de") == "Apfel"
++
++    def test_trans_context_plural(self):
++        tmpl = i18n_env.from_string(
++            '{% trans "fruit" count=1 %}{{ count }} apple'
++            '{% pluralize %}{{ count }} apples{% endtrans %}'
++        )
++        assert tmpl.render(LANGUAGE="de") == "1 Apple"
++
++        tmpl = i18n_env.from_string(
++            '{% trans "fruit" count=2 %}{{ count }} apple'
++            '{% pluralize %}{{ count }} apples{% endtrans %}'
++        )
++        assert tmpl.render(LANGUAGE="de") == "2 Apples"
++
++        tmpl = i18n_env.from_string(
++            '{% trans count=1 %}{{ count }} apple'
++            '{% pluralize %}{{ count }} apples{% endtrans %}'
++        )
++        assert tmpl.render(LANGUAGE="de") == "1 Apfel"
++
++        tmpl = i18n_env.from_string(
++            '{% trans count=2 %}{{ count }} apple'
++            '{% pluralize %}{{ count }} apples{% endtrans %}'
++        )
++        assert tmpl.render(LANGUAGE="de") == "2 Äpfel"
++
+     def test_trimmed(self):
+         tmpl = i18n_env.from_string(
+             "{%- trans trimmed %}  hello\n  world  {% endtrans -%}"
+@@ -458,11 +492,15 @@ class TestInternationalization:
+             b"""
+              {{ pgettext("babel", "Hello World") }}
+              {{ npgettext("babel", "%(users)s user", "%(users)s users", users) }}
++             {% trans "babel" %}Hello World{% endtrans %}
++             {% trans "babel" %}{{ users }} user{% pluralize %}{{ users }} users{% endtrans %}
+              """
+         )
+         assert list(babel_extract(source, ("pgettext", "npgettext", "_"), [], {})) == [
+             (2, "pgettext", ("babel", "Hello World"), []),
+             (3, "npgettext", ("babel", "%(users)s user", "%(users)s users", None), []),
++            (4, "pgettext", ("babel", "Hello World"), []),
++            (5, "npgettext", ("babel", "%(users)s user", "%(users)s users", None), []),
+         ]
+ 
+ 
+@@ -598,6 +636,24 @@ class TestNewstyleInternationalization:
+         assert tmpl.render(LANGUAGE="de", apples=1) == "1 Apple"
+         assert tmpl.render(LANGUAGE="de", apples=5) == "5 Apples"
+ 
++    def test_trans_context(self):
++        tmpl = newstyle_i18n_env.from_string('{% trans "fruit" %}Apple{% endtrans %}')
++        assert tmpl.render(LANGUAGE="de") == "Apple"
++
++        tmpl = newstyle_i18n_env.from_string('{% trans %}Apple{% endtrans %}')
++        assert tmpl.render(LANGUAGE="de") == "Apfel"
++
++    def test_trans_context_plural(self):
++        tmpl = newstyle_i18n_env.from_string(
++            '{% trans "fruit" trimmed count=apples %}'
++            '{{ count }} apple'
++            '{% pluralize %}'
++            '{{ count }} apples'
++            '{% endtrans %}'
++        )
++        assert tmpl.render(LANGUAGE="de", apples=1) == "1 Apple"
++        assert tmpl.render(LANGUAGE="de", apples=5) == "5 Apples"
++
+ 
+ class TestAutoEscape:
+     def test_scoped_setting(self):

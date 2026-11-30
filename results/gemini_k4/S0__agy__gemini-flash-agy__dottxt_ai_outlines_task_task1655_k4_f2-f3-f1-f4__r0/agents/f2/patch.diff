@@ -1,0 +1,32 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..89bc49a 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -47,6 +47,7 @@ digit = Regex(r"\d")
+ char = Regex(r"\w")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
++binary_str = Regex(r"0b[01]+")
+ 
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+diff --git a/tests/types/test_custom_types.py b/tests/types/test_custom_types.py
+index 691b681..dd80f83 100644
+--- a/tests/types/test_custom_types.py
++++ b/tests/types/test_custom_types.py
+@@ -61,6 +61,15 @@ from outlines.types.dsl import to_regex
+         (types.paragraph, "One sentence. Two sentences.\n\n", True),
+         (types.paragraph, "One sentence. invalid sentence.", False),
+         (types.paragraph, "One sentence. Invalid sentence\n", False),
++        (types.binary_str, "0b1010", True),
++        (types.binary_str, "0b11110000", True),
++        (types.binary_str, "0b0", True),
++        (types.binary_str, "0b1", True),
++        (types.binary_str, "0b", False),
++        (types.binary_str, "1010", False),
++        (types.binary_str, "0b102", False),
++        (types.binary_str, "0B1010", False),
++        (types.binary_str, "0b1010a", False),
+     ],
+ )
+ def test_type_regex(custom_type, test_string, should_match):

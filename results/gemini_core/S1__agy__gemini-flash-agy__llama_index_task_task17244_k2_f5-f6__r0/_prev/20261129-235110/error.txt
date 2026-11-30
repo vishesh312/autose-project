@@ -1,0 +1,25 @@
+Traceback (most recent call last):
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 84, in one
+    execute_run(cfg, b, StrategySpec.parse(s), get_harness(h), models[m], r, run_dir)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 179, in execute_run
+    res = run_strategy(ctx, spec)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 756, in run_strategy
+    return run_single_session(ctx, spec, subagents=False, default_tmpl="multi_task")
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 145, in run_single_session
+    c, base = _container(ctx, spec.id)
+              ~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 107, in _container
+    return c, c.base_sha()
+              ~~~~~~~~~~^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/sandbox.py", line 229, in base_sha
+    return self.sh("git rev-parse HEAD").strip()
+           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/sandbox.py", line 200, in sh
+    raise RuntimeError(f"[{self.name}] command failed ({r.returncode}): {cmd}\n{r.output[-2000:]}")
+RuntimeError: [parbench-host-4643e4d6] command failed (128): git rev-parse HEAD
+HEAD
+fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+
