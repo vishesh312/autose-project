@@ -1,0 +1,12 @@
+
+
+Both tasks modify the same two files with direct overlap:
+
+- **f1** wraps the `make_context` calls in `_resolve_context` (`src/click/shell_completion.py:532-586`) with `with` blocks and relies on the `Context.__enter__`/`__exit__`/`close` protocol in `src/click/core.py:468-482, 605`.
+- **f4** adds a `cleanup_timeout` parameter to `Context.__init__` (`src/click/core.py:265`), modifies `close()` (`src/click/core.py:605`), and updates shell completion's context cleanup behavior in the same `_resolve_context` function.
+
+Since both branches would edit the same functions (`_resolve_context` in shell_completion.py and the Context lifecycle in core.py), merging them in parallel would be conflict-prone. They belong on a single branch, sequenced f1 → f4 (the leak fix establishes the context-manager usage that f4's timeout behavior builds on).
+
+```json
+{"groups": [["f1", "f4"]]}
+```
