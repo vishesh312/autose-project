@@ -1,0 +1,88 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..78e15cb 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -1,4 +1,5 @@
+ """Extension API for adding custom tags and behavior."""
++import keyword
+ import pprint
+ import re
+ import typing as t
+@@ -440,6 +441,15 @@ class InternationalizationExtension(Extension):
+             if name not in variables:
+                 variables[name] = nodes.Name(name, "load")
+ 
++        # Validate variables using original expressions if plural_expr_assignment exists
++        validation_vars = variables
++        if plural_expr_assignment is not None:
++            validation_vars = dict(variables)
++            for k, v in validation_vars.items():
++                if isinstance(v, nodes.Name) and v.name == "_trans":
++                    validation_vars[k] = plural_expr_assignment.node  # type: ignore[assignment]
++        self._validate_trans_variables(validation_vars, parser, lineno)
++
+         if not have_plural:
+             plural_expr = None
+         elif plural_expr is None:
+@@ -570,6 +580,61 @@ class InternationalizationExtension(Extension):
+                 )
+         return nodes.Output([node])
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate variables used in translation blocks."""
++        reserved_names = {"gettext", "ngettext", "pgettext", "npgettext", "_"}
++        for name, expr in variables.items():
++            if not name.isidentifier() or keyword.iskeyword(name):
++                parser.fail(
++                    f"Invalid variable name {name!r}. Variable names must be valid Python identifiers.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in reserved_names:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation function names.",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate an individual expression used for a translation variable."""
++        if isinstance(expr, nodes.TemplateData):
++            parser.fail(
++                f"Invalid expression for translation variable {name!r}: template data cannot be used in translation contexts.",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++        if isinstance(expr, nodes.Output):
++            parser.fail(
++                f"Invalid expression for translation variable {name!r}: output nodes cannot be used in translation contexts.",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++
++        if isinstance(expr, (nodes.Const, nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test)):
++            return
++        if isinstance(expr, nodes.Call) and isinstance(expr.node, nodes.Name):
++            return
++
++        parser.fail(
++            f"Invalid expression type {type(expr).__name__} for translation variable {name!r}: complex nested expressions or unsupported types cannot be serialized for translation or used in translation contexts.",
++            lineno,
++            exc=TemplateSyntaxError,
++        )
++
+ 
+ class ExprStmtExtension(Extension):
+     """Adds a `do` tag to Jinja that works like the print statement just
