@@ -1,0 +1,33 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..9e326a6 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -91,12 +91,28 @@ class BaseLoader:
+         old state somewhere (for example in a closure).  If it returns `False`
+         the template will be reloaded.
+         """
++        template = self._pre_resolve_path(template)
+         if not self.has_source_access:
+             raise RuntimeError(
+                 f"{type(self).__name__} cannot provide access to the source"
+             )
+         raise TemplateNotFound(template)
+ 
++    def add_alias(self, alias: str, target: str) -> None:
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        self._aliases[alias] = target
++
++    def remove_alias(self, alias: str) -> None:
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        self._aliases.pop(alias, None)
++
++    def _pre_resolve_path(self, template: str) -> str:
++        if not hasattr(self, "_aliases"):
++            self._aliases = {}
++        return self._aliases.get(template, template)
++
+     def list_templates(self) -> t.List[str]:
+         """Iterates over all templates.  If the loader does not support that
+         it should raise a :exc:`TypeError` which is the default behavior.
