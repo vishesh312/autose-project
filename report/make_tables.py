@@ -159,7 +159,7 @@ SETUPS = {  # key: (label, {strategy label -> experiment dir})
     "ocpi3": ("OpenCode + pi-LoRA", {s: "qwen27b_k3_pi" for s in ("S0", "S1", "S2")}),
     "ocpi4": ("OpenCode + pi-LoRA", {s: "qwen27b_k4_pi" for s in ("S0", "S1", "S2")}),
     "pipi3": ("pi + pi-LoRA", {s: "qwen27b_k3_piharness_pi" for s in ("S0", "S1", "S2")}),
-    "pipi6": ("pi + pi-LoRA", {s: "qwen27b_k6_piharness_pi" for s in ("S0", "S1", "S2")}),  # in progress
+    "pipi6": ("pi + pi-LoRA", {s: "qwen27b_k6_piharness_pi" for s in ("S0", "S1", "S2")}),
 }
 _cache: dict[str, list] = {}
 
@@ -200,12 +200,13 @@ t += [r"\bottomrule", r"\end{tabular}"]
 t = [r"\begin{tabular}{@{}llrrrrr@{}}", r"\toprule",
      r"Harness & $k$ & Strat. & Tasks & Bund. & Tok (M) & Wall \\", r"\midrule"]
 K6N = min(A[("pipi6", s)]["n"] for s in ("S0", "S1", "S2"))
+K6STAR = "" if K6N == 7 else "$^*$"  # star = k=6 still incomplete
 for hk, (lab, ks) in (("oc", ("OpenCode", (2, 3, 4))), ("pi", ("pi", (2, 3, 6) if K6N else (2, 3)))):
     for i, k in enumerate(ks):
         for j, sname in enumerate(("S0", "S1", "S2")):
             a = A[(f"{hk}pi{k}", sname)]
             first = lab if (i == 0 and j == 0) else ""
-            kk = (f"{k}$^*$" if k == 6 else str(k)) if j == 0 else ""
+            kk = (f"{k}{K6STAR}" if k == 6 else str(k)) if j == 0 else ""
             t.append(f"{first} & {kk} & {sname} & {frac(a['ok'], a['tasks'])} & {frac(a['bun'], a['n'])} & "
                      f"{M(a['tok'])} & {mins(a['wall'])} \\\\")
         if k != ks[-1]:
@@ -222,7 +223,7 @@ t = [r"\begin{tabular}{@{}lrrrrrrrrr@{}}", r"\toprule",
 merge_tot = collections.Counter()
 PARS: list[float] = []
 for s, lab in (("ocpi2", "OC+pi, 2"), ("ocfp2", "OC+FP8, 2"), ("pipi2", "pi+pi, 2"), ("ocpi3", "OC+pi, 3"),
-               ("pipi3", "pi+pi, 3"), ("ocpi4", "OC+pi, 4"), ("pipi6", "pi+pi, 6$^*$")):
+               ("pipi3", "pi+pi, 3"), ("ocpi4", "OC+pi, 4"), ("pipi6", f"pi+pi, 6{K6STAR}")):
     v = [x for x in runs_of(s, "S2") if x["graded"]]
     tasks = sum(x["k"] for x in v)
     own = sum(sum(1 for f in x["feats"] if x["own"].get(str(f))) for x in v)
@@ -396,7 +397,7 @@ macro("ktwoTasks", sum(len(fs) for fs in pairs.values()))
 # ---- nudges / timeouts / totals across all Qwen3.8-27B runs
 qexps = ["qwen27b_core_pi", "qwen27b_core_fp8", "qwen27b_piharness_pi", "qwen27b_k3_pi", "qwen27b_k4_pi",
          "qwen27b_k3_piharness_pi", "qwen27b_s4enc_pi", "qwen27b_s4enc_fp8", "qwen27b_s3plan_pi",
-         "qwen27b_s3plan_fp8", "qwen27b_s3v2_pi", "qwen27b_k6_piharness_pi", "qwen27b_s3v3_pi"]
+         "qwen27b_s3plan_fp8", "qwen27b_s3v2_pi", "qwen27b_k6_piharness_pi", "qwen27b_s3v3_pi", "qwen27b_s3v3_fp8"]
 allq = [x for e in qexps for x in exp_runs(e)]
 macro("qRuns", len(allq))
 macro("qAgents", sum(len(x["raw"]["agents"]) for x in allq))
@@ -544,7 +545,7 @@ EXPS = [("qwen27b_core_pi", "OpenCode", "pi-LoRA"), ("qwen27b_core_fp8", "OpenCo
         ("qwen27b_s3v2_pi", "OpenCode", "pi-LoRA"), ("qwen27b_k3_pi", "OpenCode", "pi-LoRA"),
         ("qwen27b_k4_pi", "OpenCode", "pi-LoRA"), ("qwen27b_piharness_pi", "pi", "pi-LoRA"),
         ("qwen27b_k3_piharness_pi", "pi", "pi-LoRA"), ("qwen27b_k6_piharness_pi", "pi", "pi-LoRA"),
-        ("qwen27b_s3v3_pi", "OpenCode", "pi-LoRA"),
+        ("qwen27b_s3v3_pi", "OpenCode", "pi-LoRA"), ("qwen27b_s3v3_fp8", "OpenCode", "FP8 base"),
         ("qwen27b_pi_click", "OpenCode", "pi-LoRA"), ("qwen27b_fp8_click", "OpenCode", "FP8 base"),
         ("gemini_core", "agy", "Gemini Flash"), ("gemini_k3", "agy", "Gemini Flash"),
         ("gemini_k4", "agy", "Gemini Flash"), ("gptoss_core", "agy", "GPT-OSS"), ("s3v3_agy", "agy", "Gemini Flash"),
@@ -651,30 +652,67 @@ for s in ("S0", "S1", "S2", "S4"):
                 mine += (f in x["passed"]) and (f not in REF[s][x["pool"]]["passed"])
                 ref += (f not in x["passed"]) and (f in REF[s][x["pool"]]["passed"])
 macro("gptWin", mine); macro("gptLoss", ref); macro("gptP", f"{sign_p(mine, ref):.3f}")
+# paired: Gemini Flash vs Qwen pi-LoRA (OpenCode) over all shared k=2 cells, and its token ratio on them
+mine = ref = 0; gt = qt = 0
+for s in ("S0", "S1", "S2", "S4"):
+    for x in exp_runs("gemini_core"):
+        if x["strategy"] == s and x["graded"] and x["pool"] in REF[s]:
+            y = REF[s][x["pool"]]; gt += x["tok"]; qt += y["tok"]
+            for f in x["feats"]:
+                mine += (f in x["passed"]) and (f not in y["passed"])
+                ref += (f not in x["passed"]) and (f in y["passed"])
+macro("gemWin", mine); macro("gemLoss", ref); macro("gemP", f"{sign_p(mine, ref):.2f}"); macro("gemTokRatio", f"{gt / qt:.1f}")
 
-# ------------------------------------------------------------------ S3 v3 (barebones variants), tiny n
-t = [r"\begin{tabular}{@{}llllrrrr@{}}", r"\toprule",
-     r"Model & Variant & Pool & Tasks & Own & Sub. & Tok (M) & Wall \\", r"\midrule"]
-for exp, mdl in (("s3v3_agy", "Gemini"), ("qwen27b_s3v3_pi", "Qwen pi")):
-    for x in sorted(exp_runs(exp), key=lambda x: (x["strategy"], x["pool"])):
-        own = sum(1 for f in x["feats"] if x["own"].get(str(f)))
-        modes = x["by_final"]
-        tasks = frac(len(x["passed"]), x["k"])
-        if "naive" in modes and "agent" in modes:
-            tasks += f" (naive {len(modes['naive']['passed'])})"
-        w = "--" if x["slept"] else mins(x["wall"])
-        t.append(f"{mdl} & {x['strategy'].replace('S3@', '@')} & {POOLS[x['pool']]} & {tasks} & {own} & "
-                 f"{x['subagent_calls']} & {M(x['tok'])} & {w} \\\\")
-    if exp == "s3v3_agy":
-        t.append(r"\midrule")
+# ------------------------------------------------------------------ S3 v3 (barebones variants)
+# One row per model x variant. n = bundles (k=2): Qwen pi-LoRA all 7 pools; FP8 and Gemini the click 2800 +
+# jinja 1621 iteration set. Tasks = primary result (merge agent for the branch variants; naive merge in parentheses).
+V3 = [("Qwen pi-LoRA", "Pi", "qwen27b_s3v3_pi"), ("Qwen FP8", "Fp", "qwen27b_s3v3_fp8"), ("Gemini Flash", "Gem", "s3v3_agy")]
+VARS = ("lead", "assisted", "force", "split", "workflow")
+t = [r"\begin{tabular}{@{}llrrrrrr@{}}", r"\toprule",
+     r"Model & Variant & $n$ & Tasks & Bund. & Sub. & Tok & Wall \\", r"\midrule"]
+for i, (mdl, nm, exp) in enumerate(V3):
+    for j, var in enumerate(VARS):
+        v = [x for x in exp_runs(exp) if x["strategy"] == f"S3@{var}" and x["graded"]]
+        if not v:
+            continue
+        a = agg(v)
+        tasks = frac(a["ok"], a["tasks"])
+        naive = [x for x in v if "naive" in x["by_final"] and "agent" in x["by_final"]]
+        if naive:
+            nv = sum(len(x["by_final"]["naive"]["passed"]) for x in naive)
+            tasks += f" ({nv})"
+            ag = sum(len(x["by_final"]["agent"]["passed"]) for x in naive)
+            macro(f"vThree{nm}{var.capitalize()}Naive", nv); macro(f"vThree{nm}{var.capitalize()}Agent", ag)
+        sub = f"{a['sub']} ({a['subruns']})"
+        t.append(f"{mdl if j == 0 else ''} & @{var} & {a['n']} & {tasks} & {frac(a['bun'], a['n'])} & {sub} & "
+                 f"{M(a['tokmed'])} & {mins(a['wall'])} \\\\")
+        base = f"vThree{nm}{var.capitalize()}"
+        macro(base + "Pass", frac(a["ok"], a["tasks"])); macro(base + "Bun", frac(a["bun"], a["n"]))
+        macro(base + "Sub", a["sub"]); macro(base + "SubRuns", a["subruns"]); macro(base + "N", a["n"])
+        macro(base + "TokMed", M(a["tokmed"])); macro(base + "Wall", mins(a["wall"]))
+        if var in ("split", "workflow"):  # how the planner/lead split the bundle
+            plans = [x for x in v if x["s3"] and not x["s3"].get("fallback")]
+            macro(base + "Multi", sum(1 for x in plans if len(x["s3"]["groups"]) > 1))
+            macro(base + "Plans", len(plans))
+    if i < len(V3) - 1:
+        t.append(r"\addlinespace[2pt]")
 t += [r"\bottomrule", r"\end{tabular}"]
 (OUT / "tab_s3v3.tex").write_text("\n".join(t) + "\n")
-v3 = exp_runs("s3v3_agy")
-for var in ("lead", "assisted", "force", "split", "workflow"):
-    r_ = [x for x in v3 if x["strategy"] == f"S3@{var}"]
-    macro(f"vThree{var.capitalize()}Sub", ",".join(str(x["subagent_calls"]) for x in r_) or "--")
-    macro(f"vThree{var.capitalize()}N", len(r_))
-macro("vThreeN", len(v3))
+macro("vThreeN", len(exp_runs("s3v3_agy")))
+macro("vThreeQN", len(exp_runs("qwen27b_s3v3_pi")) + len(exp_runs("qwen27b_s3v3_fp8")))
+# merge agent vs plain git on the branch variants (all models): tasks the naive merge kept but the agent lost, and back
+lost = gained = 0
+for _, _, exp in V3:
+    for x in exp_runs(exp):
+        bf = x["by_final"]
+        if "naive" in bf and "agent" in bf:
+            lost += len(set(bf["naive"]["passed"]) - set(bf["agent"]["passed"]))
+            gained += len(set(bf["agent"]["passed"]) - set(bf["naive"]["passed"]))
+macro("vThreeAgentLost", lost); macro("vThreeAgentGained", gained)
+# best S3 v3 variant vs S0 on the 7 pi-LoRA bundles: total tokens ratio of @lead / @split to S0 and S1
+for var in ("lead", "split", "force", "workflow"):
+    v = [x for x in exp_runs("qwen27b_s3v3_pi") if x["strategy"] == f"S3@{var}"]
+    macro(f"vThreePi{var.capitalize()}TokTot", M(sum(x["tok"] for x in v)))
 import subprocess  # noqa: E402
 
 col = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", str(ROOT / "tests")],
