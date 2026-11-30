@@ -1,0 +1,35 @@
+Both tasks modify the same file (`dspy/adapters/types/tool.py`) but in disjoint regions of the `ToolCalls` class. I have what I need to plan.
+
+**Plan: 2 branches**
+
+- `f1-parsing` — flexible `validate_input` for `ToolCalls`
+- `f4-fingerprint` — deterministic fingerprint on `ToolCall`
+
+**Contract (shared):**
+- Both edit only `dspy/adapters/types/tool.py`, in disjoint regions:
+  - f1: adds a new `@classmethod validate_input` on `ToolCalls` (insert after `from_dict_list`, before `description`), plus `import json` at top of file (f4 does not need new imports).
+  - f4: modifies `ToolCalls.ToolCall` (adds `fingerprint`/`id` fields + `__init__`) and `from_dict_list` (compute fingerprint), plus `import hashlib`.
+- Shared names (already pinned by tests, do not rename): `ToolCalls`, `ToolCalls.ToolCall` (fields `name: str`, `args: dict[str, Any]`), `ToolCalls.from_dict_list`.
+- f1 must NOT change `from_dict_list` semantics or `ToolCall` fields; f4 must NOT touch `validate_input` or `format`. The `ToolCall(**item)` construction in `from_dict_list` must keep working with the new optional `fingerprint`/`id` (they are computed internally, default None/derived in `__init__`).
+- `validate_input` returns plain Python structures (dict/list/str), never a `ToolCalls` instance.
+- Fingerprint: SHA-256 hex (64 chars) over `json.dumps({"name": name, "args": canonicalized_args}, sort_keys=True, separators=(",", ":"))`; `.id` = first 8 hex chars; canonicalization helper is a private module-level function (e.g. `_canonicalize_args`) used only by `ToolCall.__init__`; fingerprint is computed once in `ToolCall.__init__` and stored read-only.
+
+**Instructions:**
+- f1 branch: In `dspy/adapters/types/tool.py`, add `import json`. Add `ToolCalls.validate_input(cls, data)` classmethod: if `data` is a str, try `json.loads` (on failure return the original string); if result is a dict containing `tool_calls`, return as-is; if a dict with `name`/`args` and no `tool_calls`, wrap as `{"tool_calls": [data]}`; if a list of dicts with `name`/`args`, wrap as `{"tool_calls": data}`; else return parsed structure unchanged. Return normalized Python structures, not a `ToolCalls` instance. Do not modify `ToolCall` or `from_dict_list`.
+- f4 branch: In `dspy/adapters/types/tool.py`, add `import hashlib`. Add module-level `_canonicalize_args(obj)` that recursively sorts dict keys, converts tuples to lists, trims string whitespace, preserves numeric/bool types. Add `fingerprint: str` and `id: str` fields to `ToolCalls.ToolCall`; override `__init__` to compute `self.fingerprint = sha256_hex(json.dumps({"name": self.name, "args": canonicalized}, sort_keys=True, separators=(",", ":")))` and `self.id = self.fingerprint[:8]`, computed once. In `from_dict_list`, after each `ToolCall` is created the fingerprint is already set (no extra work needed beyond `__init__`); ensure `ToolCall(**item)` still works. Do not touch `validate_input` or `format`.
+
+```json
+{
+  "contracts": "Both branches edit ONLY dspy/adapters/types/tool.py in disjoint regions. f1 adds a new 'import json' at the top and a new 'ToolCalls.validate_input' classmethod inserted after from_dict_list and before description. f4 adds a new 'import hashlib' at the top, modifies ToolCalls.ToolCall (adds fingerprint/id fields + __init__) and from_dict_list, and adds a private module-level helper _canonicalize_args. Do not rename existing symbols (ToolCalls, ToolCalls.ToolCall with fields name: str / args: dict[str, Any], from_dict_list, format, description). f1 must not change ToolCall fields or from_dict_list; f4 must not touch validate_input or format. ToolCall(**item) construction used in from_dict_list and in existing tests must keep working with the new optional fingerprint/id fields (computed internally in __init__, default None). validate_input must return plain Python structures (dict/list/str), never a ToolCalls instance. Fingerprint is a 64-char sha256 hex over json.dumps({'name': name, 'args': canonicalized_args}, sort_keys=True, separators=(',',':')); .id is the first 8 hex chars; canonicalization only sorts dict keys, converts tuples to lists, and trims string whitespace (no other type coercion); computed once in ToolCall.__init__ and stored read-only.",
+  "branches": [
+    {
+      "tasks": ["f1"],
+      "instructions": "In dspy/adapters/types/tool.py, add 'import json' near the other imports. Add a new classmethod 'ToolCalls.validate_input(cls, data)' (insert after from_dict_list, before description). Behavior: if data is a str, try json.loads; on JSONDecodeError return the original string unchanged. If the (parsed) result is a dict containing a 'tool_calls' key, return it as-is. If it is a dict with 'name' and 'args' keys and no 'tool_calls', wrap and return {'tool_calls': [data]}. If it is a list of dicts each with 'name'/'args', wrap and return {'tool_calls': data}. Otherwise return the parsed structure unchanged. Return normalized Python structures (dict/list/str), never a ToolCalls instance. Do NOT modify ToolCall, from_dict_list, or format. Do not add fingerprint-related code."
+    },
+    {
+      "tasks": ["f4"],
+      "instructions": "In dspy/adapters/types/tool.py, add 'import hashlib' near the other imports. Add a private module-level helper '_canonicalize_args(obj)' that recursively sorts dict keys, converts tuples to lists, and strips leading/trailing whitespace from string values, while preserving numeric and boolean types (no other type coercion). In ToolCalls.ToolCall add fields 'fingerprint: str' and 'id: str' and override '__init__' so that after name/args are set it computes self.fingerprint = hashlib.sha256(json.dumps({'name': self.name, 'args': _canonicalize_args(self.args)}, sort_keys=True, separators=(',', ':')).encode()).hexdigest() and self.id = self.fingerprint[:8], computed exactly once at creation time (read-only thereafter); ensure ToolCall(**item) still works (fingerprint/id must have defaults or be optional so existing calls/tests that pass only name+args keep working). from_dict_list needs no further change since __init__ sets the fingerprint. Add 'import json' only if not already present (f1 may also add it; coordinate so it appears once). Do NOT touch validate_input or format."
+    }
+  ]
+}
+```

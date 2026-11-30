@@ -1,0 +1,10 @@
+Both tasks modify the same two files (`src/click/core.py` and `src/click/shell_completion.py`).
+
+- **f1**: Wraps `make_context` calls in `_resolve_context` (shell_completion.py) with `with` statements, plus touches core.py (context lifecycle / `__exit__`).
+- **f4**: Adds `cleanup_timeout` param to `Context.__init__` and `close()` (core.py), and updates shell_completion.py to respect the new timeout during context cleanup.
+
+Since both change the same code (core.py's Context class and shell_completion.py's context handling), they belong on the **same branch** to avoid merge conflicts.
+
+```json
+{"groups": [["f1", "f4"]]}
+```

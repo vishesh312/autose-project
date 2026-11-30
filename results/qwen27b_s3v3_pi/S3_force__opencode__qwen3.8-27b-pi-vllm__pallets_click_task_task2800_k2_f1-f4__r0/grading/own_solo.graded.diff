@@ -1,0 +1,173 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..c66a0a9 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -50,6 +50,24 @@ F = t.TypeVar("F", bound="t.Callable[..., t.Any]")
+ V = t.TypeVar("V")
+ 
+ 
++class _CleanupTimeout(Exception):
++    """Raised when a context cleanup operation exceeds its timeout."""
++
++
++def _can_use_signal_timeout() -> bool:
++    try:
++        import signal
++        import threading
++
++        if not hasattr(signal, "setitimer"):
++            return False
++        if threading.current_thread() is not threading.main_thread():
++            return False
++        return True
++    except (ImportError, ValueError):
++        return False
++
++
+ def _complete_visible_commands(
+     ctx: Context, incomplete: str
+ ) -> cabc.Iterator[tuple[str, Command]]:
+@@ -280,6 +298,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +446,21 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is None and parent is not None:
++            cleanup_timeout = getattr(parent, "cleanup_timeout", None)
++
++        if cleanup_timeout is not None:
++            if not isinstance(cleanup_timeout, (int, float)) or cleanup_timeout <= 0:
++                raise ValueError(
++                    "cleanup_timeout must be a positive number or None"
++                )
++
++        #: Maximum seconds to allow for cleanup operations during
++        #: :meth:`close`. ``None`` means no timeout.
++        self.cleanup_timeout: float | None = (
++            float(cleanup_timeout) if cleanup_timeout is not None else None
++        )
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -607,7 +641,28 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
+-        self._exit_stack.close()
++        if self.cleanup_timeout is not None and _can_use_signal_timeout():
++            import signal
++
++            def _handler(signum: int, frame: t.Any) -> None:
++                raise _CleanupTimeout()
++
++            old_handler = signal.signal(signal.SIGALRM, _handler)
++            signal.setitimer(signal.ITIMER_REAL, self.cleanup_timeout)
++            try:
++                self._exit_stack.close()
++            except _CleanupTimeout:
++                import logging
++
++                logging.getLogger("click").debug(
++                    "Context cleanup timed out after %s seconds",
++                    self.cleanup_timeout,
++                )
++            finally:
++                signal.setitimer(signal.ITIMER_REAL, 0)
++                signal.signal(signal.SIGALRM, old_handler)
++        else:
++            self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..958a8f5 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -544,44 +544,49 @@ def _resolve_context(
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
+-    ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+-    args = ctx._protected_args + ctx.args
+ 
+-    while args:
+-        command = ctx.command
++    with cli.make_context(prog_name, args.copy(), **ctx_args) as ctx:
++        args = ctx._protected_args + ctx.args
+ 
+-        if isinstance(command, Group):
+-            if not command.chain:
+-                name, cmd, args = command.resolve_command(ctx, args)
++        while args:
++            command = ctx.command
+ 
+-                if cmd is None:
+-                    return ctx
+-
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
+-                args = ctx._protected_args + ctx.args
+-            else:
+-                sub_ctx = ctx
+-
+-                while args:
++            if isinstance(command, Group):
++                if not command.chain:
+                     name, cmd, args = command.resolve_command(ctx, args)
+ 
+                     if cmd is None:
+                         return ctx
+ 
+-                    sub_ctx = cmd.make_context(
+-                        name,
+-                        args,
+-                        parent=ctx,
+-                        allow_extra_args=True,
+-                        allow_interspersed_args=False,
+-                        resilient_parsing=True,
+-                    )
+-                    args = sub_ctx.args
+-
+-                ctx = sub_ctx
+-                args = [*sub_ctx._protected_args, *sub_ctx.args]
+-        else:
+-            break
++                    with cmd.make_context(
++                        name, args, parent=ctx, resilient_parsing=True
++                    ) as sub_ctx:
++                        args = sub_ctx._protected_args + sub_ctx.args
++                    ctx = sub_ctx
++                else:
++                    sub_ctx = ctx
++
++                    while args:
++                        name, cmd, args = command.resolve_command(ctx, args)
++
++                        if cmd is None:
++                            return ctx
++
++                        with cmd.make_context(
++                            name,
++                            args,
++                            parent=ctx,
++                            allow_extra_args=True,
++                            allow_interspersed_args=False,
++                            resilient_parsing=True,
++                        ) as sub_sub_ctx:
++                            args = sub_sub_ctx.args
++                        sub_ctx = sub_sub_ctx
++
++                    ctx = sub_ctx
++                    args = [*sub_ctx._protected_args, *sub_ctx.args]
++            else:
++                break
+ 
+     return ctx
+ 

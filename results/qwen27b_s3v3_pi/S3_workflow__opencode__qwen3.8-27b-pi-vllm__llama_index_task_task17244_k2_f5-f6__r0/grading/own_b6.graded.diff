@@ -1,0 +1,22 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf..baa0472 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -54,6 +54,7 @@ class ImageBlock(BaseModel):
+     path: FilePath | None = None
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
++    encoding: str = "base64"
+     detail: str | None = None
+ 
+     @field_validator("url", mode="after")
+@@ -75,6 +76,9 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        if self.encoding == "raw":
++            return self
++
+         if not self.image_mimetype:
+             guess = filetype.guess(self.image)
+             self.image_mimetype = guess.mime if guess else None

@@ -1,0 +1,40 @@
+# Barebones S3 variants from s3-iter (see s3v3_agy.yaml) on the pi model with OpenCode: same 7 core k=2 bundles as qwen27b_core_pi.
+#   S3@force / S3@lead / S3@assisted: one session with subagents (required / suggested / step-by-step playbook)
+#   S3@split: planner picks 1..k branches, parallel branches, agent merge;  S3@workflow: lead plans branches + contracts, agent merge
+name: qwen27b_s3v3_pi
+dataset: external/CooperBench/dataset
+subset: core
+k:
+- 2
+bundles_per_pool: 1
+seed: 0
+strategies:
+- S3@force
+- S3@lead
+- S3@assisted
+- S3@split
+- S3@workflow
+harnesses:
+- opencode
+host_harnesses:
+- opencode
+models:
+- qwen3.8-27b-pi-vllm
+repeats: 1
+agent_timeout_s: 4800
+max_turns: 100
+max_nudges: 1
+max_parallel_runs: 2
+grade_parallel: 2
+merge:
+  modes:
+  - naive
+  - agent
+pools:
+- pallets_click_task/task2800
+- pallets_jinja_task/task1559
+- pallets_jinja_task/task1621
+- dspy_task/task8563
+- openai_tiktoken_task/task0
+- llama_index_task/task17244
+- dottxt_ai_outlines_task/task1655

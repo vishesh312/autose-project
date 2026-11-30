@@ -1,0 +1,81 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..9e9a0e02 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -254,13 +256,68 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize_args(args: Any) -> Any:
++    """Recursively canonicalize tool call arguments for stable fingerprinting.
++
++    - Sorts keys in dicts.
++    - Converts tuples to lists.
++    - Strips leading/trailing whitespace from string values.
++    - Preserves numeric and boolean types unchanged.
++    """
++    if isinstance(args, dict):
++        return {k: _canonicalize_args(v) for k, v in sorted(args.items(), key=lambda item: str(item[0]))}
++    if isinstance(args, (list, tuple)):
++        return [_canonicalize_args(item) for item in args]
++    if isinstance(args, str):
++        return args.strip()
++    return args
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data):
++            super().__init__(**data)
++            canonical = {"name": self.name, "args": _canonicalize_args(self.args)}
++            canonical_json = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
++            self.fingerprint = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
++            self.id = self.fingerprint[:8]
+ 
+     tool_calls: list[ToolCall]
+ 
++    @classmethod
++    def validate_input(cls, data: Any) -> Any:
++        """Parse and normalize raw LM output into the expected Python structures.
++
++        Accepts the canonical format, a single tool-call object, or a bare list of
++        tool-call objects, and returns the corresponding normalized Python structures:
++        a dict with a ``tool_calls`` key, a single ``{"name": ..., "args": ...}`` dict,
++        or a list of such dicts. For strings, plain JSON is parsed and normalized the
++        same way; non-JSON strings are returned unchanged.
++
++        Args:
++            data: The raw input data to validate and normalize.
++
++        Returns:
++            The normalized Python structure, or the original string if it is not valid JSON.
++        """
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except (json.JSONDecodeError, ValueError):
++                return data
++        if isinstance(data, dict):
++            # Canonical format (has tool_calls) or single object (name/args) are both valid.
++            return data
++        if isinstance(data, list):
++            # A bare list of tool-call objects is a valid normalized structure.
++            return data
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
