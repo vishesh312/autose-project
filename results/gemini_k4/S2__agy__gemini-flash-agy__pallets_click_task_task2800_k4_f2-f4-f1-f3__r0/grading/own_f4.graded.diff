@@ -1,0 +1,107 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..e9897c0 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,12 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: Maximum time in seconds to wait for close()
++        operations to complete. If exceeded, cleanup operations are
++        forcibly terminated.
++
++    .. versionchanged:: 8.2
++        Added the ``cleanup_timeout`` parameter.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +286,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +434,19 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is None and parent is not None:
++            cleanup_timeout = parent.cleanup_timeout
++
++        if cleanup_timeout is not None:
++            if isinstance(cleanup_timeout, bool) or not isinstance(
++                cleanup_timeout, (int, float)
++            ) or cleanup_timeout <= 0:
++                raise ValueError("cleanup_timeout must be a positive float (> 0)")
++            cleanup_timeout = float(cleanup_timeout)
++
++        #: Maximum time in seconds to wait for cleanup operations.
++        self.cleanup_timeout: float | None = cleanup_timeout
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -607,10 +627,42 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
+-        self._exit_stack.close()
++        stack = self._exit_stack
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++        if self.cleanup_timeout is None:
++            stack.close()
++            return
++
++        import threading
++
++        error: BaseException | None = None
++
++        def _cleanup() -> None:
++            nonlocal error
++            try:
++                stack.close()
++            except BaseException as exc:
++                error = exc
++
++        thread = threading.Thread(target=_cleanup, daemon=True)
++        thread.start()
++        thread.join(timeout=self.cleanup_timeout)
++
++        if thread.is_alive():
++            import logging
++
++            logger = logging.getLogger("click.core")
++            logger.error(
++                "Cleanup operation timed out after %s seconds", self.cleanup_timeout
++            )
++            logger.warning(
++                "Cleanup operation timed out after %s seconds", self.cleanup_timeout
++            )
++        elif error is not None:
++            raise error
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..054029a 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -271,8 +271,11 @@ class ShellComplete:
+         :param incomplete: Value being completed. May be empty.
+         """
+         ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
+-        obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+-        return obj.shell_complete(ctx, incomplete)
++        try:
++            obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
++            return obj.shell_complete(ctx, incomplete)
++        finally:
++            ctx.close()
+ 
+     def format_completion(self, item: CompletionItem) -> str:
+         """Format a completion item into the form recognized by the

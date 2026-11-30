@@ -1,0 +1,89 @@
+{
+  "agent_id": "f1",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    1
+  ],
+  "started": 1796020710.5060868,
+  "ended": 1796021510.795115,
+  "busy_s": 800.2238121032715,
+  "usage": {
+    "input": 11555686,
+    "cached_input": 11127210,
+    "cache_write": 0,
+    "output": 22758,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 166
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 136,
+    "read": 27,
+    "other": 1,
+    "edit": 2
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796020710.5098119,
+      "ended": 1796021510.733624,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 11555686,
+        "cached_input": 11127210,
+        "cache_write": 0,
+        "output": 22758,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 166
+      },
+      "num_turns": 1,
+      "session_id": "d97e1b73-508a-49b6-b16d-56ed745d6774",
+      "nudge_reason": null,
+      "final_text_tail": "I have resolved the issue where file contexts were leaking during shell completion.\n\n### Summary of Changes\n- In `src/click/shell_completion.py` ([`_resolve_context`](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-avellel3/repo/src/click/shell_completion.py#L532-L589)):\n  - Wrapped the initial context creation in `with cli.make_context(prog_name, args.copy(), **ctx_args) as ctx:`.\n  - Wrapped sub-context creation for non-chained groups in `with cmd.make_context(name, args, parent=ctx, resilient_parsing=True) as sub_ctx:`.\n  - Wrapped sub-context creation for chained groups in `with cmd.make_context(name, args, parent=ctx, allow_extra_args=True, allow_interspersed_args=False, resilient_parsing=True) as sub_sub_ctx:`.\n- Added a unit test in [`tests/test_shell_completion.py`](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-avellel3/repo/tests/test_shell_completion.py#L419-L438) to verify that file options opened during shell completion across root and subcommands are properly closed.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}
