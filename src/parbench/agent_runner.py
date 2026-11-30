@@ -165,13 +165,15 @@ def run_agent(
     all_calls = []
     prev_cum = Usage()
     sub_seen: dict[str, Usage] = {}
-    deadline = rec.started + opts.timeout_s
+    # The time budget runs on time.monotonic(), which stops while a Mac sleeps: sleep must not use up an
+    # agent's budget (it did on 2026-11-30: two agy agents were cut off after a long laptop sleep).
+    deadline = time.monotonic() + opts.timeout_s
     i, nudges_used, infra_retries = 0, 0, 0
     while True:
         prompt_file = f"{c.work}/{agent_id}.prompt{i}.md"
         c.put_file(prompt_file, current_prompt)
         (log_dir / f"attempt{i}.prompt.md").write_text(current_prompt)  # initial prompt, nudge or retry message
-        remaining = max(60, int(deadline - time.time()))
+        remaining = max(60, int(deadline - time.monotonic()))
         step_opts = RunOptions(opts.subagents, opts.max_turns, remaining)
         cmd = harness.command(prompt_file, model, step_opts, resume_session=session)
         (log_dir / f"attempt{i}.cmd.sh").write_text(cmd + "\n")
@@ -244,20 +246,21 @@ def run_agent(
                         parsed.session_id, f"infra_retry_in_{wait}s", parsed.final_text[-1500:], err, proxy_att)
             )
             rec.usage_failed_attempts = rec.usage_failed_attempts + delta
-            rec.infra_wait_s += wait
             early = None
             if getattr(harness, "switch_account", None) is not None:  # agy: stop waiting once any account is free
                 pool = agy_accounts.quota_pool(model.model)
                 early = lambda: agy_accounts.any_free(pool)  # noqa: E731
+            w0, m0 = time.time(), time.monotonic()
             _sleep_wall(wait, early)
-            deadline += wait
+            rec.infra_wait_s += time.time() - w0  # actual wait (it can end early), not the planned one
+            deadline += time.monotonic() - m0
             current_prompt = (render("nudge", reason="a temporary service error interrupted you", repo=c.repo)
                               if session else prompt)
             i += 1
             continue
 
         reason = None
-        if not r.timed_out and nudges_used < max_nudges and time.time() < deadline - 60:
+        if not r.timed_out and nudges_used < max_nudges and time.monotonic() < deadline - 60:
             reason = _nudge_reason(c, parsed, base_sha)
             if not reason and check_final:
                 reason = check_final(parsed.final_text)
