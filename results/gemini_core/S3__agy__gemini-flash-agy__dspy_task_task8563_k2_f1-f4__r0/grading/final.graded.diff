@@ -1,0 +1,99 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..6922290b 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,10 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -254,13 +257,83 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def canonicalize_tool_args(val: Any) -> Any:
++    """Canonicalize arguments for deterministic fingerprinting:
++    - Sort keys in dicts recursively.
++    - Convert tuples to lists for consistency.
++    - Ensure numeric and boolean values remain as proper Python types.
++    - Strip leading/trailing whitespace from string values.
++    - Leave semantics unchanged (no type coercion beyond trimming strings).
++    """
++    if isinstance(val, dict):
++        return {k: canonicalize_tool_args(val[k]) for k in sorted(val.keys())}
++    elif isinstance(val, (list, tuple)):
++        return [canonicalize_tool_args(item) for item in val]
++    elif isinstance(val, str):
++        return val.strip()
++    return val
++
++
++def compute_tool_call_fingerprint(name: str, args: dict[str, Any]) -> tuple[str, str]:
++    canonical_args = canonicalize_tool_args(args)
++    canonical_obj = {"name": name, "args": canonical_args}
++    serialized = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++    fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++    return fingerprint, fingerprint[:8]
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            self._compute_and_set_fingerprint()
++
++        @pydantic.model_validator(mode="after")
++        def _validate_fingerprint(self):
++            self._compute_and_set_fingerprint()
++            return self
++
++        def _compute_and_set_fingerprint(self):
++            fp, call_id = compute_tool_call_fingerprint(self.name, self.args)
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", call_id)
++
++        def __setattr__(self, name: str, value: Any):
++            if name in ("fingerprint", "id") and hasattr(self, name) and getattr(self, name, None):
++                raise AttributeError(f"{name} is read-only")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            try:
++                data = json.loads(data)
++            except Exception:
++                return data
++
++        if isinstance(data, dict):
++            if "tool_calls" in data:
++                return data
++            if "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++
++        if isinstance(data, list):
++            if all(isinstance(item, dict) and "name" in item and "args" in item for item in data):
++                return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
