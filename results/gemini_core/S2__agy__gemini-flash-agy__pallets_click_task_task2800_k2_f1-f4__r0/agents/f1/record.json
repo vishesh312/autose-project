@@ -1,0 +1,156 @@
+{
+  "agent_id": "f1",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    1
+  ],
+  "started": 1796001484.042451,
+  "ended": 1796010456.459562,
+  "busy_s": 1291.1349999904633,
+  "usage": {
+    "input": 18296285,
+    "cached_input": 17557365,
+    "cache_write": 0,
+    "output": 30634,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 291
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 3865382,
+    "cached_input": 3623301,
+    "cache_write": 0,
+    "output": 8767,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 93
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 3,
+  "infra_wait_s": 14400.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1,
+    2
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 253,
+    "read": 34,
+    "other": 2,
+    "edit": 1
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796001484.043759,
+      "ended": 1796001907.508064,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 3865382,
+        "cached_input": 3623301,
+        "cache_write": 0,
+        "output": 8767,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 93
+      },
+      "num_turns": 1,
+      "session_id": "328dd0ab-c2c3-46a3-aa7e-66c5bc3368be",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m12s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 1,
+      "started": 1796009107.5859962,
+      "ended": 1796009115.669491,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 2,
+      "session_id": "328dd0ab-c2c3-46a3-aa7e-66c5bc3368be",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h44m5s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 2,
+      "started": 1796009596.372036,
+      "ended": 1796009602.960463,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 3,
+      "session_id": "328dd0ab-c2c3-46a3-aa7e-66c5bc3368be",
+      "nudge_reason": "account_switch_to_2",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h35m57s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 3,
+      "started": 1796009603.428257,
+      "ended": 1796010456.42703,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 14430903,
+        "cached_input": 13934064,
+        "cache_write": 0,
+        "output": 21867,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 198
+      },
+      "num_turns": 1,
+      "session_id": "e79bc96b-0782-4836-85a3-7d157f676edb",
+      "nudge_reason": null,
+      "final_text_tail": "The resource leak in shell completion has been resolved.\n\n### Root Cause\nDuring shell completion, `_resolve_context` in [shell_completion.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-d96kubtk/repo/src/click/shell_completion.py#L532) created `Context` instances via `cli.make_context()` and `cmd.make_context()` without entering them as context managers. Consequently, when command options used `click.File()` (which registers teardown cleanup handlers on the context), the context's `close()` method (and `__exit__`) was never called, leaking open file descriptors and producing `ResourceWarning` messages.\n\n### Solution\nWrapped context creations in `_resolve_context` within `with` statements:\n1. `with cli.make_context(...) as ctx:` for the root CLI context.\n2. `with cmd.make_context(...) as sub_ctx:` for sub-contexts in non-chained groups.\n3. `with cmd.make_context(...) as sub_sub_ctx:` for sub-contexts in chained groups.\n\nThis ensures all opened resources and callbacks registered with the contexts are automatically cleaned up when they go out of scope during shell completion.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}
