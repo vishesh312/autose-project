@@ -110,7 +110,8 @@ def load(exp: str) -> list[dict]:
             by_final=c["by_final"], own=c.get("own_pass") or {},
             tok=u["input"] + u["output"], tin=u["input"], tout=u["output"], cached=u.get("cached_input", 0),
             src=d["cost"].get("token_source"), wall=d["time"]["wall_clock_s"], nudges=d["time"]["nudges"],
-            slept=slept_s(d) > 60,
+            # time stats skip runs inflated by Mac sleep or by quota waits (agy agents sleep until the reset)
+            slept=slept_s(d) > 60 or sum(a.get("infra_wait_s", 0) or 0 for a in d["agents"]) > 60,
             timeouts=sum(1 for a in d["agents"] if a.get("timed_out")),
             subagent_calls=sum(a.get("subagent_calls", 0) for a in d["agents"]),
             conflict=m.get("conflict_rate"), pairwise=m.get("pairwise") or [],
