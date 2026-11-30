@@ -1,0 +1,112 @@
+{
+  "agent_id": "f2",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    2
+  ],
+  "started": 1795974653.0168698,
+  "ended": 1795975077.796575,
+  "busy_s": 424.48927187919617,
+  "usage": {
+    "input": 3185366,
+    "cached_input": 2918482,
+    "cache_write": 0,
+    "output": 13763,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 99
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 1182333,
+    "cached_input": 1072013,
+    "cache_write": 0,
+    "output": 3121,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 42
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 1,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1,
+    3
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 65,
+    "read": 24,
+    "other": 5,
+    "edit": 4
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795974653.017497,
+      "ended": 1795974814.379607,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 1182333,
+        "cached_input": 1072013,
+        "cache_write": 0,
+        "output": 3121,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 42
+      },
+      "num_turns": 1,
+      "session_id": "344894ce-959e-43a0-89d7-9ef16c943bf2",
+      "nudge_reason": "account_switch_to_3",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h15m46s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 1,
+      "started": 1795974814.499583,
+      "ended": 1795975077.626745,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 2003033,
+        "cached_input": 1846469,
+        "cache_write": 0,
+        "output": 10642,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 57
+      },
+      "num_turns": 1,
+      "session_id": "9652834f-a057-44fe-addc-694c60863e51",
+      "nudge_reason": null,
+      "final_text_tail": "ewlines or semicolons).\n   - Validates that call arguments are strictly keywords (no positional arguments or kwargs unpacking allowed; raises friendly actionable errors like `\"Only keyword arguments supported; found positional.\"`).\n   - Recursively validates and evaluates literal values (`ast.Constant`, `ast.Dict`, `ast.List`, `ast.Tuple`, and `ast.UnaryOp` with numeric constants like `-1` or `+1`). Rejects all other nodes (nested calls, variables, lambdas, comprehensions, etc.).\n   - Converts tuples to lists for JSON compatibility.\n   - Extracts the tool name from the callee expression, supporting both direct names (`foo(...)`) and dotted attributes (`pkg.foo(...) -> \"foo\"`).\n   - Returns tool calls in source order as `{\"tool_calls\": [{\"name\": ..., \"args\": {...}}, ...]}`.\n\n2. **`ToolCalls.validate_input` Integration**:\n   - Added a `@model_validator(mode=\"before\")` classmethod `validate_input` on `ToolCalls` that routes string inputs to `parse_python_calls` and normalizes them for validation, while preserving existing dict, list, and model instance validation paths.\n\n3. **Tests**:\n   - Added comprehensive unit tests in [tests/adapters/test_tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-su73slp9/repo/tests/adapters/test_tool.py) covering single and multiple calls, dotted module calls, literal value parsing, error handling for positional arguments and disallowed expressions, and `ToolCalls.validate_input` / `model_validate` integration.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}
