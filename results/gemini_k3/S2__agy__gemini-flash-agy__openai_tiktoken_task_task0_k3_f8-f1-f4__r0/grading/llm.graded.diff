@@ -1,0 +1,152 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..16c15f1 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -1,8 +1,9 @@
+ from __future__ import annotations
+ 
++from collections import Counter
+ import functools
+ from concurrent.futures import ThreadPoolExecutor
+-from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence
++from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence, overload
+ 
+ import regex
+ 
+@@ -76,13 +77,86 @@ class Encoding:
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+             return self._core_bpe.encode_ordinary(text)
+ 
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        return_repeated_pattern: Literal[False] = ...,
++        max_tokens: int | None = ...,
++        chunk_size: None = ...,
++    ) -> list[int]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        return_repeated_pattern: Literal[True],
++        max_tokens: int | None = ...,
++        chunk_size: None = ...,
++    ) -> tuple[list[int], dict[tuple[int, int], int]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        return_repeated_pattern: Literal[False] = ...,
++        max_tokens: int | None = ...,
++        chunk_size: int,
++    ) -> list[list[int]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        return_repeated_pattern: Literal[True],
++        max_tokens: int | None = ...,
++        chunk_size: int,
++    ) -> list[tuple[list[int], dict[tuple[int, int], int]]]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        return_repeated_pattern: bool,
++        max_tokens: int | None = ...,
++        chunk_size: int | None = ...,
++    ) -> (
++        list[int]
++        | tuple[list[int], dict[tuple[int, int], int]]
++        | list[list[int]]
++        | list[tuple[list[int], dict[tuple[int, int], int]]]
++    ): ...
++
+     def encode(
+         self,
+         text: str,
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        return_repeated_pattern: bool = False,
++        max_tokens: int | None = None,
++        chunk_size: int | None = None,
++    ) -> (
++        list[int]
++        | tuple[list[int], dict[tuple[int, int], int]]
++        | list[list[int]]
++        | list[tuple[list[int], dict[tuple[int, int], int]]]
++    ):
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -110,6 +184,20 @@ class Encoding:
+         [27, 91, 437, 1659, 5239, 91, 29]
+         ```
+         """
++        if chunk_size is not None:
++            if chunk_size <= 0:
++                raise ValueError("chunk_size must be a positive integer")
++            return [
++                self.encode(
++                    text[i : i + chunk_size],
++                    allowed_special=allowed_special,
++                    disallowed_special=disallowed_special,
++                    return_repeated_pattern=return_repeated_pattern,
++                    max_tokens=max_tokens,
++                )
++                for i in range(0, len(text), chunk_size)
++            ]
++
+         if allowed_special == "all":
+             allowed_special = self.special_tokens_set
+         if disallowed_special == "all":
+@@ -121,7 +209,7 @@ class Encoding:
+                 raise_disallowed_special_token(match.group())
+ 
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +218,17 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        if max_tokens is not None and len(tokens) > max_tokens:
++            raise ValueError(f"Input produced {len(tokens)} tokens, which exceeds the limit of {max_tokens}.")
++
++        if return_repeated_pattern:
++            pair_counts: Counter[tuple[int, int]] = Counter(zip(tokens, tokens[1:]))
++            top_patterns = dict(pair_counts.most_common(3))
++            return tokens, top_patterns
++
++        return tokens
+ 
+     def encode_to_numpy(
+         self,

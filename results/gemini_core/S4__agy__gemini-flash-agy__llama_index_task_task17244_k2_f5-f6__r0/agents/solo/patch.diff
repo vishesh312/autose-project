@@ -1,0 +1,84 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf23..2156f7c89 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -55,6 +55,7 @@ class ImageBlock(BaseModel):
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
+     detail: str | None = None
++    encoding: Literal["base64", "raw"] = "base64"
+ 
+     @field_validator("url", mode="after")
+     @classmethod
+@@ -64,6 +65,14 @@ class ImageBlock(BaseModel):
+             return url
+         return AnyUrl(url=url)
+ 
++    def get_image_mimetype(self) -> str | None:
++        """Get the image mimetype, guessing it when possible."""
++        if not self.image_mimetype:
++            if self.image:
++                guess = filetype.guess(self.image)
++                self.image_mimetype = guess.mime if guess else None
++        return self.image_mimetype
++
+     @model_validator(mode="after")
+     def image_to_base64(self) -> Self:
+         """Store the image as base64 and guess the mimetype when possible.
+@@ -75,11 +84,10 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
+-        if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
+-            self.image_mimetype = guess.mime if guess else None
++        self.get_image_mimetype()
+ 
+-        self.image = base64.b64encode(self.image)
++        if self.encoding == "base64":
++            self.image = base64.b64encode(self.image)
+ 
+         return self
+ 
+diff --git a/llama-index-core/tests/base/llms/test_types.py b/llama-index-core/tests/base/llms/test_types.py
+index 1a7b7479d..93446cb4b 100644
+--- a/llama-index-core/tests/base/llms/test_types.py
++++ b/llama-index-core/tests/base/llms/test_types.py
+@@ -165,3 +165,37 @@ def test_image_block_store_as_anyurl():
+     url_str = "http://example.com"
+     b = ImageBlock(url=url_str)
+     assert b.url == AnyUrl(url=url_str)
++
++
++def test_image_block_get_image_mimetype(png_1px: bytes):
++    # Test lazy resolution and caching
++    b = ImageBlock(image=png_1px)
++    assert b.image_mimetype == "image/png"
++    assert b.get_image_mimetype() == "image/png"
++
++    # Test explicit image_mimetype is preserved
++    b_explicit = ImageBlock(image=png_1px, image_mimetype="image/custom")
++    assert b_explicit.get_image_mimetype() == "image/custom"
++    assert b_explicit.image_mimetype == "image/custom"
++
++    # Test block without image
++    b_empty = ImageBlock()
++    assert b_empty.get_image_mimetype() is None
++
++
++def test_image_block_encoding(png_1px: bytes, png_1px_b64: bytes):
++    # Default encoding is "base64"
++    b_default = ImageBlock(image=png_1px)
++    assert b_default.encoding == "base64"
++    assert b_default.image == png_1px_b64
++
++    # Explicit "base64" encoding
++    b_b64 = ImageBlock(image=png_1px, encoding="base64")
++    assert b_b64.encoding == "base64"
++    assert b_b64.image == png_1px_b64
++
++    # Explicit "raw" encoding
++    b_raw = ImageBlock(image=png_1px, encoding="raw")
++    assert b_raw.encoding == "raw"
++    assert b_raw.image == png_1px
++    assert b_raw.get_image_mimetype() == "image/png"

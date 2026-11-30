@@ -1,0 +1,69 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..11efd71 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -2,7 +2,7 @@ from __future__ import annotations
+ 
+ import functools
+ from concurrent.futures import ThreadPoolExecutor
+-from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence
++from typing import TYPE_CHECKING, AbstractSet, Collection, Literal, NoReturn, Sequence, overload
+ 
+ import regex
+ 
+@@ -76,13 +76,34 @@ class Encoding:
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+             return self._core_bpe.encode_ordinary(text)
+ 
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        chunk_size: None = ...,
++    ) -> list[int]: ...
++
++    @overload
++    def encode(
++        self,
++        text: str,
++        *,
++        allowed_special: Literal["all"] | AbstractSet[str] = ...,
++        disallowed_special: Literal["all"] | Collection[str] = ...,
++        chunk_size: int,
++    ) -> list[list[int]]: ...
++
+     def encode(
+         self,
+         text: str,
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++    ) -> list[int] | list[list[int]]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -110,6 +131,19 @@ class Encoding:
+         [27, 91, 437, 1659, 5239, 91, 29]
+         ```
+         """
++        if chunk_size is not None:
++            if chunk_size <= 0:
++                raise ValueError("chunk_size must be a positive integer")
++            text_chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
++            return [
++                self.encode(
++                    chunk,
++                    allowed_special=allowed_special,
++                    disallowed_special=disallowed_special,
++                )
++                for chunk in text_chunks
++            ]
++
+         if allowed_special == "all":
+             allowed_special = self.special_tokens_set
+         if disallowed_special == "all":

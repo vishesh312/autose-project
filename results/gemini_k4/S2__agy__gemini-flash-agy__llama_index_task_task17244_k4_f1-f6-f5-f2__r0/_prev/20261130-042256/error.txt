@@ -1,0 +1,32 @@
+Traceback (most recent call last):
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 84, in one
+    execute_run(cfg, b, StrategySpec.parse(s), get_harness(h), models[m], r, run_dir)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 179, in execute_run
+    res = run_strategy(ctx, spec)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 758, in run_strategy
+    return run_s2(ctx, spec)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 202, in run_s2
+    next(f for f in futs if f.exception()).result()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/_base.py", line 449, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/_base.py", line 401, in __get_result
+    raise self._exception
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 107, in _container
+    return c, c.base_sha()
+              ~~~~~~~~~~^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/sandbox.py", line 229, in base_sha
+    return self.sh("git rev-parse HEAD").strip()
+           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/sandbox.py", line 200, in sh
+    raise RuntimeError(f"[{self.name}] command failed ({r.returncode}): {cmd}\n{r.output[-2000:]}")
+RuntimeError: [parbench-host-87efd1dd] command failed (128): git rev-parse HEAD
+HEAD
+fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+

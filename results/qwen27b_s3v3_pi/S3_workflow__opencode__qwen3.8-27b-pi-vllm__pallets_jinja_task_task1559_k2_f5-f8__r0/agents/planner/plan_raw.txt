@@ -1,0 +1,198 @@
+Now I have a good understanding of the codebase. Let me analyze the two tasks:
+
+**Task f5**: Add translation variable validation to the existing `InternationalizationExtension` class in `src/jinja2/ext.py`. This modifies the existing `parse()` method to add `_validate_trans_variables` and `_validate_trans_expression` methods.
+
+**Task f8**: Create a NEW `ConditionalI18nExtension` class in `src/jinja2/ext.py` with methods `parse()`, `_parse_block()`, `_trim_whitespace()`, `_make_conditional_node()`, plus a module-level alias `conditional_i18n = ConditionalI18nExtension`.
+
+Both tasks modify `src/jinja2/ext.py`. The key concern is merge conflicts.
+
+Let me think about where each task touches the file:
+- f5: Modifies the existing `InternationalizationExtension` class (lines 245-571) - adds methods to the class and modifies `parse()` method.
+- f8: Creates a NEW class `ConditionalI18nExtension` and adds a module-level alias at the bottom.
+
+The natural placement for the new `ConditionalI18nExtension` class would be after `InternationalizationExtension` (after line 571) and before `ExprStmtExtension` (line 574). And the module-level alias `conditional_i18n = ConditionalI18nExtension` would go at the bottom of the file where the other aliases are (lines 850-854).
+
+The module-level aliases at the bottom:
+```python
+#: nicer import names
+i18n = InternationalizationExtension
+do = ExprStmtExtension
+loopcontrols = LoopControlExtension
+debug = DebugExtension
+```
+
+Adding `conditional_i18n = ConditionalI18nExtension` here would be a small change that could conflict if both branches touch this area. But f5 doesn't touch this area (f5 only modifies the `InternationalizationExtension` class body and its `parse` method).
+
+So the potential conflict points:
+1. The module-level aliases at the bottom - only f8 touches this (adding `conditional_i18n`).
+2. The `InternationalizationExtension` class - only f5 touches this.
+3. The placement of the new `ConditionalI18nExtension` class - f8 inserts a new class. If inserted after `InternationalizationExtension`, it won't conflict with f5's changes to the class body, as long as the insertion point is clear.
+
+Actually, these two tasks are quite independent:
+- f5 modifies the existing `InternationalizationExtension` class body (adds methods, modifies `parse()`).
+- f8 adds a completely new class `ConditionalI18nExtension` and a module-level alias.
+
+The main risk is if both try to insert code at the same location. If f8 inserts the new class right after `InternationalizationExtension` (after line 571), and f5 modifies the class body (lines 245-571), the insertion point (after line 571) is the end of the class, which f5 modifies. This could cause a merge conflict.
+
+To minimize conflicts, I should specify:
+- f5: Only modify within the `InternationalizationExtension` class (lines 245-571). Don't add anything after the class.
+- f8: Add the new `ConditionalI18nExtension` class after `InternationalizationExtension` (i.e., after the `_make_node` method, before `ExprStmtExtension`), and add the module-level alias at the bottom.
+
+Actually, the cleanest way to avoid conflicts is to have them insert in clearly different places. Let me think:
+- f5 modifies the class body (internal changes to existing lines within the class).
+- f8 inserts a new class after the `InternationalizationExtension` class ends, and adds a line at the bottom.
+
+The boundary between the two is the end of the `InternationalizationExtension` class (line 571, which is `return nodes.Output([node])` and then blank lines). f5 changes lines within the class (e.g., the `parse` method, adds new methods). f8 inserts after the class. These should merge cleanly as long as f5 doesn't add new methods at the very end of the class in a way that shifts the insertion point.
+
+Hmm, actually if f5 adds new methods to the class (e.g., `_validate_trans_variables` and `_validate_trans_expression`), where does it add them? If it adds them at the end of the class (before `ExprStmtExtension`), that's the same place f8 wants to insert the new class. That would be a conflict.
+
+So the contract should be:
+- f5: Add the validation methods within the `InternationalizationExtension` class. Place them right after `parse()` or at a specific location, NOT at the very end of the class.
+- f8: Insert the new `ConditionalI18nExtension` class after the `InternationalizationExtension` class ends (i.e., between the end of `InternationalizationExtension` and `ExprStmtExtension`).
+
+Wait, but if f5 adds methods at the end of the class and f8 inserts a new class after the class, they're at adjacent but different locations. The end of the class is the last method of `InternationalizationExtension`. If f5 adds `_validate_trans_variables` as the last method, then the class ends there. f8 would insert after that. The merge tool should handle this, but it's risky.
+
+Better approach: f5 should add its methods NOT at the very end of the class. For example, add them right after the `parse()` method or after `_make_node`. And f8 inserts the new class after the entire `InternationalizationExtension` class.
+
+Actually, the simplest contract to avoid conflicts:
+- f5 only modifies lines within the existing `InternationalizationExtension` class body (modifies `parse()`, adds new methods within the class).
+- f8 only adds a new class after `InternationalizationExtension` and adds the alias at the bottom.
+
+The key is that f5's changes are all within the class, and f8's new class is inserted as a whole new block after the class. As long as f5 doesn't change the last line of the class (the end of `_make_node`), the insertion point for f8 is stable.
+
+Let me specify:
+- f5: Add `_validate_trans_variables` and `_validate_trans_expression` methods. Place them immediately after the `parse()` method (before `_trim_whitespace`). Modify `parse()` to call the validation. This keeps the end of the class (`_make_node`) unchanged, so f8's insertion point after the class is stable.
+- f8: Insert the new `ConditionalI18nExtension` class between the end of `InternationalizationExtension` and the start of `ExprStmtExtension`. Add `conditional_i18n = ConditionalI18nExtension` at the bottom aliases.
+
+This should merge cleanly. Let me also note shared code concerns:
+- Both might use `TemplateSyntaxError`, `TemplateAssertionError`, `parser.fail()`, `nodes.*` - all already imported.
+- f8 needs `_parse_block()` and `_trim_whitespace()` methods. The task says f8 implements its own `_parse_block()` and `_trim_whitespace()`. These are similar to the ones in `InternationalizationExtension` but need to handle `fallback` and `endctrans` tags differently. So f8 should implement its own versions, not call the ones from `InternationalizationExtension`.
+
+Wait, but f8's `_parse_block` needs to parse until `endctrans` (not `endtrans`), and handle `pluralize` and `fallback` sub-blocks. The existing `_parse_block` in `InternationalizationExtension` breaks on `endtrans`. So f8 needs a different `_parse_block`. That's fine - f8 implements its own.
+
+Actually, there's a subtle issue. f8's `_parse_block` is a method of `ConditionalI18nExtension`, not `InternationalizationExtension`. So no shared code there. Good.
+
+Let me also consider: does f8 need to reuse `InternationalizationExtension._make_node`? No - f8 has its own `_make_conditional_node`. The task specifies `_make_conditional_node()` which creates an `If` node. Different from `_make_node`.
+
+So the two tasks are quite independent. Let me decide on branches:
+- 2 branches, one per task. This is the cleanest.
+
+Branch 1 (f5): Add validation to `InternationalizationExtension`.
+Branch 2 (f8): Add `ConditionalI18nExtension` class.
+
+Now let me write the contracts and instructions.
+
+Let me double check the end of the file for the aliases section and the class structure to give precise instructions.
+
+The file structure:
+- Line 571: `return nodes.Output([node])` (end of `_make_node` method)
+- Lines 572-573: blank lines
+- Line 574: `class ExprStmtExtension(Extension):`
+- ...
+- Line 850: `#: nicer import names`
+- Line 851: `i18n = InternationalizationExtension`
+- Line 852: `do = ExprStmtExtension`
+- Line 853: `loopcontrols = LoopControlExtension`
+- Line 854: `debug = DebugExtension`
+
+So for f8, the new class goes between line 571 (end of `InternationalizationExtension`) and line 574 (`class ExprStmtExtension`). And the alias goes after line 854.
+
+For f5, the changes are within lines 245-571 (the `InternationalizationExtension` class).
+
+Let me finalize.
+
+Actually, let me reconsider whether 1 or 2 branches is better. The task says "how many (1 to 2) and which tasks go on each." Since both tasks touch the same file but in different regions, 2 branches are feasible and clean. The merge agent would need to handle the file, but since the changes are in different regions, it should be a clean merge.
+
+Let me also think about whether there are any shared constants or helper functions that both tasks need. 
+
+f5 needs: `parser.fail()`, `TemplateSyntaxError`, `TemplateAssertionError`, `nodes.*` (Const, Name, Call, Getattr, Filter, Test, TemplateData, Output). All already imported.
+
+f8 needs: `parser.parse_expression()`, `nodes.If`, `nodes.*`, `TemplateSyntaxError`, `TemplateAssertionError`, `Environment`, etc. All already imported.
+
+No new imports needed for either. Good.
+
+One more consideration: the `GETTEXT_FUNCTIONS` constant at line 44-50 is used by f5's reserved name check. f5 should reference `GETTEXT_FUNCTIONS` for the reserved names. That's a shared constant already in the file. f5 can use it directly since it's module-level. Good - no conflict.
+
+Actually, the task f5 says the reserved names are: `gettext`, `ngettext`, `pgettext`, `npgettext`, `_`. That's exactly `GETTEXT_FUNCTIONS`. So f5 can use `GETTEXT_FUNCTIONS` directly.
+
+Let me write the final JSON.
+
+For the contracts:
+- Both branches work on `src/jinja2/ext.py`.
+- f5 modifies only within the existing `InternationalizationExtension` class (lines ~245-571). Specifically: modify `parse()` to call validation after variable collection, and add `_validate_trans_variables()` and `_validate_trans_expression()` methods. Place the new methods right after `parse()` (before `_trim_whitespace`) to keep the class end (`_make_node`) stable.
+- f8 adds a NEW `ConditionalI18nExtension` class inserted between the end of `InternationalizationExtension` and `class ExprStmtExtension` (i.e., after the `_make_node` method, before line 574). Also adds `conditional_i18n = ConditionalI18nExtension` alias after `debug = DebugExtension` at the bottom.
+- Shared constant `GETTEXT_FUNCTIONS` (line 44) is used by f5 for reserved name checking; f5 reads it but does not modify it. f8 does not modify it either.
+- f8 implements its own `_parse_block()`, `_trim_whitespace()`, `_make_conditional_node()` methods within `ConditionalI18nExtension`; it does NOT reuse or modify `InternationalizationExtension`'s methods.
+- No changes to imports, module-level functions, or other classes in either branch.
+
+Let me write the instructions for each branch.
+
+Branch f5 instructions:
+- In `src/jinja2/ext.py`, within `InternationalizationExtension`:
+  - Add `_validate_trans_variables(self, variables, parser, lineno)` method: iterate over all variables (declared + referenced). For each name: check `name.isidentifier()` (Python identifier rules), fail with "Invalid variable name ... Python identifiers" if not. Check if name in `GETTEXT_FUNCTIONS`, fail with "... conflicts with translation function names" if so. Call `_validate_trans_expression` for each.
+  - Add `_validate_trans_expression(self, name, expr, parser, lineno)` method: examine `expr` node type. Allow `nodes.Const`, `nodes.Name`, `nodes.Call` (with `nodes.Name` function), `nodes.Getattr`, `nodes.Filter`, `nodes.Test`. Reject `nodes.TemplateData`, `nodes.Output`, and other complex types with messages mentioning "template data" and "translation contexts".
+  - In `parse()`, after variable collection (after the "register free names" loop, ~line 441) but before `self._make_node(...)` (~line 455), call `self._validate_trans_variables(variables, parser, lineno)`.
+  - Place the two new methods right after `parse()` and before `_trim_whitespace()` to avoid touching the end of the class.
+- Use `parser.fail(msg, lineno, exc=TemplateSyntaxError)` for failures.
+
+Branch f8 instructions:
+- In `src/jinja2/ext.py`, add a NEW `ConditionalI18nExtension(Extension)` class inserted between the end of `InternationalizationExtension` (after `_make_node`) and `class ExprStmtExtension`.
+  - `tags = {"ctrans"}`
+  - `parse(self, parser)`: parse condition via `parser.parse_expression()`, optional variable declarations (commas optional) and `trimmed`/`notrimmed` modifier, then `_parse_block()` for content, optional `pluralize` block, MANDATORY `fallback` block (fail with "expected 'fallback' block" if missing), detect unclosed with "unclosed conditional translation block", duplicate variables fail with TemplateAssertionError "defined twice". Build node via `_make_conditional_node()`.
+  - `_parse_block(self, parser)`: parse until `endctrans`, handle `pluralize` and `fallback` sub-blocks; return referenced names + buffer.
+  - `_trim_whitespace(self, string)`: same regex `_ws_re` as `InternationalizationExtension`.
+  - `_make_conditional_node(self, ...)`: create `nodes.If` with condition; true branch = translation path (gettext/ngettext with old/new style based on `environment.newstyle_gettext`, wrapped in `MarkSafeIfAutoescape`); false branch = fallback rendered directly with variable substitution.
+  - Support implicit + explicit variables; `Name` nodes for undefined.
+  - Respect `environment.policies.get("ext.i18n.trimmed", False)`.
+- Add module-level alias `conditional_i18n = ConditionalI18nExtension` after `debug = DebugExtension` at the bottom of the file.
+
+Let me make sure I'm precise about the comma-optional parsing for f8. The standard `trans` uses `parser.stream.expect("comma")` between variables. For f8, commas are optional. So f8 needs to handle both. I'll note that.
+
+Now let me write the final JSON. I need to keep it concise but complete.
+
+Let me also double-check: the task says "End with only this JSON". So my final output should be only the JSON. But I should also "Plan the work; do not change any files." and "Decide: 1. The branches... 2. The contracts... 3. For each branch, short instructions...". And then "End with only this JSON".
+
+So I should provide the plan and then end with the JSON. Actually, re-reading: "End with only this JSON" - this means the JSON should be the last thing. But the instructions also say to plan and decide on the three points. I think the intent is that the overall answer should culminate in the JSON, but I can include a brief plan before it. However, "End with only this JSON" strongly suggests the final output is just the JSON. 
+
+Given the system prompt says to be concise and the task says "End with only this JSON", I'll provide a very brief plan and then the JSON. Actually, to be safe and follow "End with only this JSON", let me provide a minimal plan (the three decisions) concisely and then the JSON. The JSON is the deliverable.
+
+Hmm, but the instruction "End with only this JSON" is quite explicit. I think the safest interpretation is: the response should end with the JSON block, and the JSON is the primary deliverable. I'll include a short plan for the three points (branches, contracts, instructions) in brief form, then the JSON. But actually the JSON itself contains the contracts and instructions per branch. So the plan and the JSON overlap.
+
+Let me re-read: "Decide: 1. The branches... 2. The contracts... 3. For each branch, short instructions... End with only this JSON". 
+
+So the three decisions ARE what should go in the JSON. The JSON has "contracts" and "branches" (with "instructions" per branch). So the JSON captures all three decisions. Therefore, I should just output the JSON. But "End with only this JSON" means the JSON should be the ending. I'll add a very brief intro sentence then the JSON, or just the JSON.
+
+To be safe, I'll keep any preamble minimal and make the JSON the clear final deliverable. Given the strong instruction "End with only this JSON", I'll provide a concise plan then the JSON. Actually, I'll just give a 1-line framing and the JSON to be safe, since the task explicitly asks to "Plan the work" and "Decide" the three points, which I'll summarize briefly, then the JSON.
+
+Wait, let me reconsider. The phrase "End with only this JSON" most naturally means: the last thing in your response should be this JSON, and after that, nothing. It doesn't necessarily forbid a brief plan before. But combined with the system prompt's emphasis on minimal output, I'll provide a short plan (covering the 3 decisions in a few lines) and then the JSON. That satisfies both "Plan the work" and "End with only this JSON".
+
+Let me write it.
+
+Actually, I realize I should double check one thing about merge cleanliness. Let me verify the exact structure around the insertion points once more. The `_make_node` method ends at line 571 with `return nodes.Output([node])`. Then lines 572-573 are blank (the standard 2 blank lines between top-level defs). Then line 574 is `class ExprStmtExtension`.
+
+If f5 adds methods within the class, the class still ends with `_make_node` (if f5 places new methods before `_make_node`) or with the new methods (if after `_make_node`). To keep f8's insertion point stable, f5 should place new methods before `_make_node` (i.e., after `parse()`). That way `_make_node` remains the last method, and the class end is unchanged. f8 then inserts after `_make_node`.
+
+Good, my contract already specifies this. Let me finalize.
+
+Let me write the JSON with proper escaping. The instructions are long, so I'll make them reasonably detailed but concise.
+
+Let me construct the final answer.
+
+
+Both tasks touch `src/jinja2/ext.py` but in clearly separable regions, so 2 branches (one per task) will merge cleanly with these contracts.
+
+**Plan:**
+- **Branch `feat/trans-var-validation` → f5**: modifies only the *body* of the existing `InternationalizationExtension` class.
+- **Branch `feat/ctrans-extension` → f8**: adds a brand-new `ConditionalI18nExtension` class plus one module-level alias; touches nothing inside `InternationalizationExtension`.
+
+**Key contracts (to prevent merge conflicts):**
+- f5 keeps all its edits *inside* `InternationalizationExtension` (lines ~245–571) and places the two new methods (`_validate_trans_variables`, `_validate_trans_expression`) **right after `parse()`**, *before* `_trim_whitespace`. This keeps `_make_node` as the class's last method, so the class boundary is stable.
+- f8 inserts the entire new class **between the end of `InternationalizationExtension` (after `_make_node`) and `class ExprStmtExtension`** (~line 574), and adds `conditional_i18n = ConditionalI18nExtension` **after** `debug = DebugExtension` at the bottom (~line 854).
+- Shared constant `GETTEXT_FUNCTIONS` (line 44) is *read* by f5 for the reserved-name check; neither branch modifies it.
+- f8 implements its **own** `_parse_block()`, `_trim_whitespace()`, `_make_conditional_node()` inside the new class; it must not call or edit `InternationalizationExtension` methods.
+- Neither branch adds imports or changes existing module-level functions/classes.
+
+```json
+{"contracts": "Both branches edit only src/jinja2/ext.py in disjoint regions. f5 edits ONLY inside the existing InternationalizationExtension class body: it modifies parse() to call validation after variable collection (after the 'register free names' loop, before self._make_node) and adds two new methods _validate_trans_variables(self, variables, parser, lineno) and _validate_trans_expression(self, name, expr, parser, lineno) placed immediately AFTER parse() and BEFORE _trim_whitespace, so _make_node stays the last method and the class boundary is unchanged. f8 adds ONLY a new top-level class ConditionalI18nExtension inserted between the end of InternationalizationExtension (after _make_node) and 'class ExprStmtExtension', plus one alias line 'conditional_i18n = ConditionalI18nExtension' added after 'debug = DebugExtension' at the bottom. f5 uses the existing module-level constant GETTEXT_FUNCTIONS (line 44) for its reserved-name check but must NOT modify it; f8 must not modify GETTEXT_FUNCTIONS either. f8 implements its own _parse_block(), _trim_whitespace() (reusing the module-level _ws_re), and _make_conditional_node() as methods of ConditionalI18nExtension; it must NOT call or edit any InternationalizationExtension methods. Neither branch adds/changes imports or alters existing module-level functions or other classes. All needed symbols (TemplateSyntaxError, TemplateAssertionError, nodes.*, parser.fail, Environment) are already imported/available.",
+ "branches": [{"tasks": ["f5"], "instructions": "In src/jinja2/ext.py, modify the existing InternationalizationExtension class only. (1) In parse(), after free names are registered as Name expressions (the 'for name in referenced' loop) and before self._make_node(...), call self._validate_trans_variables(variables, parser, lineno). (2) Add method _validate_trans_variables(self, variables, parser, lineno): iterate the variables dict; for each name check Python identifier rules (name.isidentifier()) and on failure call parser.fail(msg, lineno, exc=TemplateSyntaxError) with a message containing 'Invalid variable name' and 'Python identifiers'; check if name is in GETTEXT_FUNCTIONS and on match parser.fail with a message containing 'conflicts with translation function names'; then call self._validate_trans_expression(name, expr, parser, lineno). (3) Add method _validate_trans_expression(self, name, expr, parser, lineno): inspect expr node type; allow nodes.Const, nodes.Name, nodes.Call whose .node is nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test; reject nodes.TemplateData, nodes.Output, and other complex/non-serializable types, calling parser.fail with messages referencing 'template data' and 'translation contexts'. Place both new methods directly after parse() and before _trim_whitespace. Do not touch _make_node or anything outside this class. Use parser.fail(..., exc=TemplateSyntaxError) for all validation errors."}, {"tasks": ["f8"], "instructions": "In src/jinja2/ext.py, add a NEW top-level class ConditionalI18nExtension(Extension) inserted between the end of InternationalizationExtension (after its _make_node method) and 'class ExprStmtExtension'. Set tags = {'ctrans'}. Do not modify InternationalizationExtension. Implement: parse(self, parser) - consume the tag token, parse the condition with parser.parse_expression(); parse optional variable declarations where commas are OPTIONAL separators (accept both '{% ctrans use_i18n, count %}' and '{% ctrans use_i18n count %}') and a 'trimmed'/'notrimmed' modifier applying to every block; detect duplicate variables and raise TemplateAssertionError with message containing 'defined twice'; then parse the content block via self._parse_block(); optionally parse a 'pluralize' sub-block; then MANDATORY parse a 'fallback' sub-block - if missing, parser.fail with a TemplateSyntaxError message containing \"expected 'fallback' block\"; if the block is never closed (eos before endctrans), raise TemplateSyntaxError containing 'unclosed conditional translation block'; finally build and return the node via self._make_conditional_node(). _parse_block(self, parser) - parse tokens until the matching end tag (endctrans), collecting data, implicit '{{ var }}' references, and handling 'pluralize' and 'fallback' sub-block tags; return (referenced_names, buffer_string) and replace '%' with '%%'. _trim_whitespace(self, string, _ws_re=_ws_re) - same behavior as InternationalizationExtension._trim_whitespace using the module-level _ws_re. _make_conditional_node(...) - build nodes.If with the parsed condition as test; true branch renders the translation via environment gettext/ngettext (singular or singular+plural), handling old-style (nodes.Mod with nodes.Dict) vs new-style (keyword args) based on environment.newstyle_gettext, wrapped in nodes.MarkSafeIfAutoescape; false branch renders the fallback content directly with variable substitution; create nodes.Name for implicit/undefined variables. Respect environment.policies.get('ext.i18n.trimmed', False) as the default for trimming. Finally add the module-level alias line 'conditional_i18n = ConditionalI18nExtension' immediately after the existing 'debug = DebugExtension' line at the bottom of the file."}]}
+```

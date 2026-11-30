@@ -1,0 +1,139 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..5084554 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,11 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param on_exit: A callable to be invoked during context cleanup. It
++        receives the context object as its argument.
++
++    .. versionchanged:: 8.2
++        Added the ``on_exit`` parameter.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +285,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -426,6 +432,7 @@ class Context:
+ 
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
++        self.on_exit: t.Callable[[Context], t.Any] | None = on_exit
+ 
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+@@ -607,6 +614,12 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
++        if self.on_exit is not None:
++            try:
++                self.on_exit(self)
++            except Exception:
++                pass
++
+         self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+@@ -1123,6 +1136,7 @@ class Command:
+         info_name: str | None,
+         args: list[str],
+         parent: Context | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+         **extra: t.Any,
+     ) -> Context:
+         """This function when given an info name and arguments will kick
+@@ -1139,9 +1153,13 @@ class Command:
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
++        :param on_exit: a callable to be invoked during context cleanup.
+         :param extra: extra keyword arguments forwarded to the context
+                       constructor.
+ 
++        .. versionchanged:: 8.2
++            Added the ``on_exit`` parameter.
++
+         .. versionchanged:: 8.0
+             Added the :attr:`context_class` attribute.
+         """
+@@ -1149,7 +1167,13 @@ class Command:
+             if key not in extra:
+                 extra[key] = value
+ 
+-        ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
++        ctx = self.context_class(
++            self,
++            info_name=info_name,
++            parent=parent,
++            on_exit=on_exit,
++            **extra,
++        )
+ 
+         with ctx.scope(cleanup=False):
+             self.parse_args(ctx, args)
+diff --git a/tests/test_context.py b/tests/test_context.py
+index 5bd618b..b97311f 100644
+--- a/tests/test_context.py
++++ b/tests/test_context.py
+@@ -543,3 +543,52 @@ def test_propagate_opt_prefixes():
+     ctx = click.Context(click.Command("test2"), parent=parent)
+ 
+     assert ctx._opt_prefixes == {"-", "--", "!"}
++
++
++def test_context_on_exit():
++    called = []
++
++    def on_exit(ctx):
++        called.append((ctx.info_name, ctx.params))
++
++    cmd = click.Command("test", params=[click.Option(["--name"])])
++    with cmd.make_context("test", ["--name", "click"], on_exit=on_exit) as ctx:
++        assert len(called) == 0
++
++    assert called == [("test", {"name": "click"})]
++
++
++def test_context_on_exit_constructor():
++    called = []
++
++    def on_exit(ctx):
++        called.append(ctx)
++
++    cmd = click.Command("test")
++    ctx = click.Context(cmd, on_exit=on_exit)
++    with ctx:
++        assert len(called) == 0
++
++    assert called == [ctx]
++
++
++def test_context_on_exit_exception_handling():
++    called = []
++
++    def failing_on_exit(ctx):
++        called.append("on_exit")
++        raise RuntimeError("Something went wrong")
++
++    def cleanup():
++        called.append("cleanup")
++
++    cmd = click.Command("test")
++    ctx = click.Context(cmd, on_exit=failing_on_exit)
++    ctx.call_on_close(cleanup)
++
++    with ctx:
++        pass
++
++    assert "on_exit" in called
++    assert "cleanup" in called
++

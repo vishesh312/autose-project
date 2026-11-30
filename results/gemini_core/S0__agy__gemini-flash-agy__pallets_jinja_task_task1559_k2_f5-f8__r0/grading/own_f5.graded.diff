@@ -1,0 +1,76 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..32a6234 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -440,6 +440,8 @@ class InternationalizationExtension(Extension):
+             if name not in variables:
+                 variables[name] = nodes.Name(name, "load")
+ 
++        self._validate_trans_variables(variables, parser, lineno)
++
+         if not have_plural:
+             plural_expr = None
+         elif plural_expr is None:
+@@ -570,6 +572,62 @@ class InternationalizationExtension(Extension):
+                 )
+         return nodes.Output([node])
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate variables used in translation blocks."""
++        reserved_names = {"gettext", "ngettext", "pgettext", "npgettext", "_"}
++
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r} in translation block: must be valid Python identifiers.",
++                    lineno,
++                )
++
++            if name in reserved_names:
++                parser.fail(
++                    f"Variable name {name!r} in translation block conflicts with translation function names.",
++                    lineno,
++                )
++
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate an individual expression used in a translation block."""
++        expr_lineno = getattr(expr, "lineno", lineno) or lineno
++
++        if isinstance(expr, (nodes.TemplateData, nodes.Output)):
++            parser.fail(
++                f"Expression for variable {name!r} contains invalid template data or output nodes not supported in translation contexts.",
++                expr_lineno,
++            )
++
++        if isinstance(expr, (nodes.Const, nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test)):
++            return
++
++        if isinstance(expr, nodes.Call):
++            if isinstance(expr.node, nodes.Name):
++                return
++            parser.fail(
++                f"Expression for variable {name!r} is a complex function call cannot be used in translation contexts: function must be a simple name.",
++                expr_lineno,
++            )
++
++        parser.fail(
++            f"Expression for variable {name!r} of type {type(expr).__name__} contains complex nested expressions or template data that cannot be used in translation contexts.",
++            expr_lineno,
++        )
++
+ 
+ class ExprStmtExtension(Extension):
+     """Adds a `do` tag to Jinja that works like the print statement just

@@ -1,0 +1,155 @@
+{
+  "agent_id": "f4",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    4
+  ],
+  "started": 1796001484.042557,
+  "ended": 1796010456.530026,
+  "busy_s": 1291.3426444530487,
+  "usage": {
+    "input": 23090305,
+    "cached_input": 22253667,
+    "cache_write": 0,
+    "output": 31453,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 339
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 4431680,
+    "cached_input": 4180457,
+    "cache_write": 0,
+    "output": 7813,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 100
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 3,
+  "infra_wait_s": 14400.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1,
+    3
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 246,
+    "read": 82,
+    "edit": 10
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796001484.0456629,
+      "ended": 1796001905.993207,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 4431680,
+        "cached_input": 4180457,
+        "cache_write": 0,
+        "output": 7813,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 100
+      },
+      "num_turns": 1,
+      "session_id": "a7c3a659-c214-4ce4-8eaf-735b29d92de3",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m14s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 1,
+      "started": 1796009106.07299,
+      "ended": 1796009114.606473,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 2,
+      "session_id": "a7c3a659-c214-4ce4-8eaf-735b29d92de3",
+      "nudge_reason": "infra_retry_in_7200s",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h44m5s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 2,
+      "started": 1796009595.248374,
+      "ended": 1796009602.5317812,
+      "returncode": 3,
+      "timed_out": false,
+      "usage": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "num_turns": 3,
+      "session_id": "a7c3a659-c214-4ce4-8eaf-735b29d92de3",
+      "nudge_reason": "account_switch_to_3",
+      "final_text_tail": "",
+      "error": "ERROR: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h35m57s.",
+      "proxy_usage": null
+    },
+    {
+      "index": 3,
+      "started": 1796009602.9213388,
+      "ended": 1796010456.499549,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 18658625,
+        "cached_input": 18073210,
+        "cache_write": 0,
+        "output": 23640,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 239
+      },
+      "num_turns": 1,
+      "session_id": "2e30303a-8521-4501-a7d2-cf753d09e8e9",
+      "nudge_reason": null,
+      "final_text_tail": "The `cleanup_timeout` parameter has been implemented for `Context` to prevent indefinite blocking during cleanup operations on context teardown.\n\n### Summary of Changes\n\n1. **`src/click/core.py`**\n   - Added `cleanup_timeout: float | None = None` to `Context.__init__` with validation ensuring it is a positive float (> 0) when provided, raising a `ValueError` for invalid (<= 0 or non-numeric) values.\n   - Inherited `cleanup_timeout` from the parent context when unspecified on a child context.\n   - Updated `Context.close()` to enforce the configured timeout mechanism using a background daemon thread during `ExitStack.close()`. If cleanup exceeds `cleanup_timeout`, a warning is logged and the cleanup operation is terminated without hanging the main process. Any exception during cleanup completed before timeout is propagated.\n\n2. **`src/click/shell_completion.py`**\n   - Updated `ShellComplete.get_completions()` to ensure context hierarchy cleanup runs during shell completion teardown, respecting `cleanup_timeout`.\n\n3. **`tests/test_context.py` & `tests/test_shell_completion.py`**\n   - Added unit tests covering positive float validation, rejection of non-positive/non-numeric values, parent-child inheritance, successful execution within timeout, timeout termination with warning logging, exception propagation, and shell completion context teardown.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

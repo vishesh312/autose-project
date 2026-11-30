@@ -1,0 +1,89 @@
+{
+  "agent_id": "f2",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    2
+  ],
+  "started": 1795984233.7627242,
+  "ended": 1795984590.5261152,
+  "busy_s": 356.646203994751,
+  "usage": {
+    "input": 3425111,
+    "cached_input": 3221058,
+    "cache_write": 0,
+    "output": 10720,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 74
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 48,
+    "read": 18,
+    "other": 1,
+    "edit": 6
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795984233.76531,
+      "ended": 1795984590.411514,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 3425111,
+        "cached_input": 3221058,
+        "cache_write": 0,
+        "output": 10720,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 74
+      },
+      "num_turns": 1,
+      "session_id": "0d553942-03ef-4a5f-bdc9-f3baff2ef5b1",
+      "nudge_reason": null,
+      "final_text_tail": "g/repo/dspy/adapters/types/tool.py).\n\n### Summary of Changes:\n1. **Public function `parse_python_calls(text: str) -> dict`**:\n   - Uses `ast.parse(text, mode=\"exec\")` to safely inspect syntax without code execution.\n   - Enforces only top-level call expressions (separated by semicolons or newlines).\n   - Extracts callee names (handling both bare identifiers like `foo` and qualified calls like `pkg.foo` \u2192 `\"foo\"`).\n   - Validates that all call arguments are keyword-only (`foo(a=1, b=\"x\")`), raising a clear error when positional arguments are supplied.\n   - Validates that values are safe literals (`ast.Constant`, `ast.Dict`, `ast.List`, `ast.Tuple`, and `ast.UnaryOp` on numbers) and converts tuples to lists for JSON compatibility.\n   - Preserves source call order and returns `{\"tool_calls\": [{\"name\": ..., \"args\": {...}}, ...]}`.\n\n2. **String routing in `ToolCalls.validate_input`**:\n   - Added a `model_validator(mode=\"before\")` on `ToolCalls` that delegates `str` inputs to `parse_python_calls` and passes the resulting dict into the existing validation flow.\n\n3. **Tests**:\n   - Added unit tests in [tests/adapters/test_tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-9srppwtg/repo/tests/adapters/test_tool.py) covering single and multiple calls, argument ordering, qualified callee names, nested literal structures, tuple-to-list conversions, non-literal rejection, positional argument rejection, and `ToolCalls.validate_input` / `model_validate`.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

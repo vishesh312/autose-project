@@ -1,0 +1,119 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..1c63911b 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,7 +1,10 @@
+ import asyncio
+ import inspect
++import json
++import re
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
++import pydantic
+ from jsonschema import ValidationError, validate
+ from pydantic import BaseModel, TypeAdapter, create_model
+ 
+@@ -261,6 +264,31 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @pydantic.model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str) and "```" in data:
++            match = re.search(r"```(?:[a-zA-Z0-9_-]+)?\s*([\s\S]*?)\s*```", data)
++            if match:
++                extracted = match.group(1).strip()
++                try:
++                    data = json.loads(extracted)
++                except Exception:
++                    pass
++
++        if isinstance(data, dict):
++            if "name" in data and "args" in data and "tool_calls" not in data:
++                return {"tool_calls": [data]}
++            return data
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..bf4403cb 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -1,6 +1,7 @@
+ import asyncio
+ from typing import Any
+ 
++import pydantic
+ import pytest
+ from pydantic import BaseModel
+ 
+@@ -457,3 +458,59 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_tool_calls_validate_input_code_fence():
++    # Test single tool call dict wrapped in json code fence
++    fence_json = """```json
++{"name": "search", "args": {"q": "stanford"}}
++```"""
++    tc1 = ToolCalls.model_validate(fence_json)
++    assert len(tc1.tool_calls) == 1
++    assert tc1.tool_calls[0].name == "search"
++    assert tc1.tool_calls[0].args == {"q": "stanford"}
++
++    # Test uppercase JSON language tag
++    fence_upper = """```JSON
++{"name": "search", "args": {"q": "stanford"}}
++```"""
++    tc2 = ToolCalls.model_validate(fence_upper)
++    assert len(tc2.tool_calls) == 1
++    assert tc2.tool_calls[0].name == "search"
++
++    # Test without language tag
++    fence_no_tag = """```
++{"name": "search", "args": {"q": "stanford"}}
++```"""
++    tc3 = ToolCalls.model_validate(fence_no_tag)
++    assert len(tc3.tool_calls) == 1
++    assert tc3.tool_calls[0].name == "search"
++
++    # Test list of tool calls in code fence
++    fence_list = """```json
++[
++    {"name": "search", "args": {"q": "stanford"}},
++    {"name": "lookup", "args": {"id": 123}}
++]
++```"""
++    tc4 = ToolCalls.model_validate(fence_list)
++    assert len(tc4.tool_calls) == 2
++    assert tc4.tool_calls[0].name == "search"
++    assert tc4.tool_calls[1].name == "lookup"
++    assert tc4.tool_calls[1].args == {"id": 123}
++
++    # Test dict with tool_calls key in code fence
++    fence_dict_tool_calls = """```json
++{"tool_calls": [{"name": "search", "args": {"q": "stanford"}}]}
++```"""
++    tc5 = ToolCalls.model_validate(fence_dict_tool_calls)
++    assert len(tc5.tool_calls) == 1
++    assert tc5.tool_calls[0].name == "search"
++
++    # Test non-JSON code fence falls back to original string handling
++    fence_invalid_json = """```python
++search(q="stanford")
++```"""
++    with pytest.raises(pydantic.ValidationError):
++        ToolCalls.model_validate(fence_invalid_json)
++

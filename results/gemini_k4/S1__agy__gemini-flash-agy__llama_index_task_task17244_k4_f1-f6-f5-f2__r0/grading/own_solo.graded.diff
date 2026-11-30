@@ -1,0 +1,87 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf23..d84e34e16 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -55,6 +55,8 @@ class ImageBlock(BaseModel):
+     url: AnyUrl | str | None = None
+     image_mimetype: str | None = None
+     detail: str | None = None
++    encoding: Literal["base64", "raw"] = "base64"
++    skip_mimetype_guess: bool = False
+ 
+     @field_validator("url", mode="after")
+     @classmethod
+@@ -64,6 +66,26 @@ class ImageBlock(BaseModel):
+             return url
+         return AnyUrl(url=url)
+ 
++    def get_image_mimetype(self) -> str | None:
++        """Get the image MIME type, guessing it if not already set and not skipped."""
++        if self.image_mimetype is not None:
++            return self.image_mimetype
++
++        if self.skip_mimetype_guess or not self.image:
++            return None
++
++        data = self.image
++        try:
++            decoded = base64.b64decode(data, validate=True)
++            if base64.b64encode(decoded) == data:
++                data = decoded
++        except Exception:
++            pass
++
++        guess = filetype.guess(data)
++        self.image_mimetype = guess.mime if guess else None
++        return self.image_mimetype
++
+     @model_validator(mode="after")
+     def image_to_base64(self) -> Self:
+         """Store the image as base64 and guess the mimetype when possible.
+@@ -75,11 +97,26 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
+-        if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++        is_b64 = False
++        decoded_bytes = self.image
++        try:
++            decoded = base64.b64decode(self.image, validate=True)
++            if base64.b64encode(decoded) == self.image:
++                is_b64 = True
++                decoded_bytes = decoded
++        except Exception:
++            pass
++
++        if not self.skip_mimetype_guess and not self.image_mimetype:
++            guess = filetype.guess(decoded_bytes)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
++        if self.encoding == "raw":
++            if is_b64:
++                self.image = decoded_bytes
++        else:
++            if not is_b64:
++                self.image = base64.b64encode(self.image)
+ 
+         return self
+ 
+@@ -90,9 +127,14 @@ class ImageBlock(BaseModel):
+             as_base64 (bool): whether the resolved image should be returned as base64-encoded bytes
+         """
+         if self.image is not None:
+-            if as_base64:
++            if self.encoding == "raw":
++                if as_base64:
++                    return BytesIO(base64.b64encode(self.image))
+                 return BytesIO(self.image)
+-            return BytesIO(base64.b64decode(self.image))
++            else:
++                if as_base64:
++                    return BytesIO(self.image)
++                return BytesIO(base64.b64decode(self.image))
+         elif self.path is not None:
+             img_bytes = self.path.read_bytes()
+             if as_base64:

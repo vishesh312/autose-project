@@ -1,0 +1,235 @@
+diff --git a/CHANGES.rst b/CHANGES.rst
+index 540bbe2..4e6ba04 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -59,6 +59,14 @@ Unreleased
+ -   If help is shown because ``no_args_is_help`` is enabled (defaults to ``True``
+     for groups, ``False`` for commands), the exit code is 2 instead of 0.
+     :issue:`1489` :pr:`1489`
++-   Shell completion closes the contexts it creates, so resources acquired
++    during parsing (such as file handles from ``File`` options) are released
++    instead of leaking and emitting ``ResourceWarning``.
++-   Add ``Context.cleanup_timeout`` parameter to limit the time allowed for
++    ``Context.close`` cleanup operations.  When the timeout is exceeded the
++    cleanup is abandoned and a warning is logged, preventing hanging close
++    operations.  A positive float value is required; zero or negative values
++    raise ``ValueError``.
+ 
+ 
+ Version 8.1.8
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..19c82a3 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -6,6 +6,7 @@ import errno
+ import inspect
+ import os
+ import sys
++import threading
+ import typing as t
+ from collections import abc
+ from collections import Counter
+@@ -228,6 +229,13 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param cleanup_timeout: the maximum time in seconds to wait for the
++        cleanup operations in :meth:`close` to complete.  When the
++        timeout is exceeded the cleanup is abandoned and a warning is
++        logged.  A value of `None` (the default) means no timeout, so
++        cleanup operations can run as long as they need.  A positive
++        float value is required; zero or negative values raise
++        ``ValueError``.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +288,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        cleanup_timeout: float | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +436,26 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if cleanup_timeout is None and parent is not None:
++            cleanup_timeout = parent.cleanup_timeout
++
++        if cleanup_timeout is not None:
++            if (
++                isinstance(cleanup_timeout, bool)
++                or not isinstance(cleanup_timeout, (int, float))
++                or not cleanup_timeout > 0
++            ):
++                raise ValueError(
++                    "cleanup_timeout must be a positive float value (> 0), "
++                    f"got {cleanup_timeout!r}."
++                )
++
++            cleanup_timeout = float(cleanup_timeout)
++
++        #: The maximum time in seconds to wait for cleanup operations
++        #: in :meth:`close` to complete.  ``None`` means no timeout.
++        self.cleanup_timeout: float | None = cleanup_timeout
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -606,11 +635,60 @@ class Context:
+         """Invoke all close callbacks registered with
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
++
++        If :attr:`cleanup_timeout` is set, the cleanup runs in a
++        background thread. If it does not complete within the timeout,
++        the cleanup is abandoned and a warning is logged, so that
++        unresponsive cleanup never blocks the application.
+         """
+-        self._exit_stack.close()
++        if self.cleanup_timeout is None:
++            self._exit_stack.close()
++        else:
++            self._close_with_timeout()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+ 
++    def _close_with_timeout(self) -> None:
++        """Run the cleanup in a daemon thread, waiting at most
++        :attr:`cleanup_timeout` seconds for it to finish.
++
++        If the cleanup is still running after the timeout, it is
++        abandoned (the thread is a daemon, so it cannot keep the
++        process alive) and a warning is logged.
++        """
++        timeout = self.cleanup_timeout
++        assert timeout is not None
++        exit_stack = self._exit_stack
++        errors: list[BaseException] = []
++
++        def _run() -> None:
++            # Make this context the current one in the worker thread so
++            # that cleanup callbacks behave as they would when close()
++            # is called directly.
++            push_context(self)
++            try:
++                exit_stack.close()
++            except BaseException as e:  # noqa: BLE001
++                errors.append(e)
++            finally:
++                pop_context()
++
++        thread = threading.Thread(target=_run, name="click-context-cleanup")
++        thread.daemon = True
++        thread.start()
++        thread.join(timeout)
++
++        if thread.is_alive():
++            import logging
++
++            logging.getLogger(__name__).warning(
++                "Context cleanup timeout of %s seconds exceeded; "
++                "abandoning the cleanup to avoid hanging.",
++                timeout,
++            )
++        elif errors:
++            raise errors[0]
++
+     @property
+     def command_path(self) -> str:
+         """The computed command path.  This is used for the ``usage``
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 6fd9e54..1da81a3 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -539,49 +539,57 @@ def _resolve_context(
+     traversing the complete arguments. This only follows the commands,
+     it doesn't trigger input prompts or callbacks.
+ 
++    Each context is closed when its scope ends, so resources acquired
++    during parsing (such as file handles) are released instead of
++    leaking.
++
+     :param cli: Command being called.
+     :param prog_name: Name of the executable in the shell.
+     :param args: List of complete args before the incomplete value.
+     """
+     ctx_args["resilient_parsing"] = True
+-    ctx = cli.make_context(prog_name, args.copy(), **ctx_args)
+-    args = ctx._protected_args + ctx.args
+-
+-    while args:
+-        command = ctx.command
+-
+-        if isinstance(command, Group):
+-            if not command.chain:
+-                name, cmd, args = command.resolve_command(ctx, args)
+-
+-                if cmd is None:
+-                    return ctx
++    with cli.make_context(prog_name, args.copy(), **ctx_args) as ctx:
++        args = ctx._protected_args + ctx.args
+ 
+-                ctx = cmd.make_context(name, args, parent=ctx, resilient_parsing=True)
+-                args = ctx._protected_args + ctx.args
+-            else:
+-                sub_ctx = ctx
++        while args:
++            command = ctx.command
+ 
+-                while args:
++            if isinstance(command, Group):
++                if not command.chain:
+                     name, cmd, args = command.resolve_command(ctx, args)
+ 
+                     if cmd is None:
+                         return ctx
+ 
+-                    sub_ctx = cmd.make_context(
+-                        name,
+-                        args,
+-                        parent=ctx,
+-                        allow_extra_args=True,
+-                        allow_interspersed_args=False,
+-                        resilient_parsing=True,
+-                    )
+-                    args = sub_ctx.args
+-
+-                ctx = sub_ctx
+-                args = [*sub_ctx._protected_args, *sub_ctx.args]
+-        else:
+-            break
++                    with cmd.make_context(
++                        name, args, parent=ctx, resilient_parsing=True
++                    ) as sub_ctx:
++                        ctx = sub_ctx
++                        args = ctx._protected_args + ctx.args
++                else:
++                    sub_ctx = ctx
++
++                    while args:
++                        name, cmd, args = command.resolve_command(ctx, args)
++
++                        if cmd is None:
++                            return ctx
++
++                        with cmd.make_context(
++                            name,
++                            args,
++                            parent=ctx,
++                            allow_extra_args=True,
++                            allow_interspersed_args=False,
++                            resilient_parsing=True,
++                        ) as sub_sub_ctx:
++                            sub_ctx = sub_sub_ctx
++                            args = sub_ctx.args
++
++                    ctx = sub_ctx
++                    args = [*sub_ctx._protected_args, *sub_ctx.args]
++            else:
++                break
+ 
+     return ctx
+ 

@@ -1,0 +1,89 @@
+{
+  "agent_id": "f2",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    2
+  ],
+  "started": 1795984406.720099,
+  "ended": 1795984607.441807,
+  "busy_s": 200.5936577320099,
+  "usage": {
+    "input": 1194329,
+    "cached_input": 1080099,
+    "cache_write": 0,
+    "output": 6829,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 41
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 23,
+    "read": 13,
+    "other": 1,
+    "edit": 3
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795984406.7233841,
+      "ended": 1795984607.3170419,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 1194329,
+        "cached_input": 1080099,
+        "cache_write": 0,
+        "output": 6829,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 41
+      },
+      "num_turns": 1,
+      "session_id": "9e32bf9c-d395-4cd3-ae6d-584bc6a046dc",
+      "nudge_reason": null,
+      "final_text_tail": " Safely parses top-level Python function calls using `ast.parse(text, mode=\"exec\")`.\n  - Supports single or multiple calls separated by newlines or semicolons.\n  - Requires keyword-only arguments and rejects positional arguments with a clear error: `\"Only keyword arguments supported; found positional.\"`.\n  - Extracts the tool name from simple identifiers (`foo`) and qualified expressions (`pkg.foo` -> `\"foo\"`).\n  - Restricts argument values to safe literals: `Constant`, `List`, `Tuple` (converted to lists for JSON compatibility), `Dict`, and `UnaryOp` (+/-) on numeric constants.\n  - Strictly rejects non-literal nodes (e.g. variables, expressions, lambdas, comprehensions, f-strings, nested calls) with clear errors.\n  - Preserves source order of calls and returns normalized `{\"tool_calls\": [{\"name\": ..., \"args\": {...}}, ...]}` format.\n- **`ToolCalls.validate_input`**:\n  - Implemented `@model_validator(mode=\"before\")` on `ToolCalls` so that incoming strings are parsed via `parse_python_calls` and routed into the standard `ToolCalls` validation pipeline.\n- **Tests**:\n  - Added comprehensive unit tests in [tests/adapters/test_tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-w43zx7eu/repo/tests/adapters/test_tool.py) covering single calls, multiple calls, literal types (numbers, signed numbers, booleans, strings, `None`, lists, tuples, dicts), qualified names, keyword-only constraints, rejection of unsafe nodes, and `ToolCalls.model_validate`.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

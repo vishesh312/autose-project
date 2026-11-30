@@ -1,0 +1,18 @@
+Now I have enough understanding. Both tasks touch the same file `outlines/types/__init__.py`. Let me plan the branches.
+
+**Key observations:**
+1. Both tasks modify `outlines/types/__init__.py` in the **same region** (around lines 44-55).
+2. Task f1 adds types after `whitespace` (line 49) and before "Document-specific types" (line 51).
+3. Task f3 adds `octal_str` after document-specific types (line 53) and before email (line 58), with a "# System-specific types" comment header.
+4. They are in adjacent but non-overlapping regions — f1 inserts before the "# Document-specific types" comment, f3 inserts after `paragraph` and before the email comment.
+
+**Strategy:** Since both tasks touch the same file in adjacent (non-overlapping) regions, a single branch could do both cleanly. But the task says 1-2 branches. Let me use **2 branches** with clear separation to minimize merge conflict risk:
+
+- Branch 1: f1 (adds hex_str, uuid4, ipv4) — inserts between `whitespace` and `# Document-specific types`
+- Branch 2: f3 (adds octal_str) — inserts between `paragraph` and the email comment
+
+The insertion points are distinct lines, so a merge agent can resolve by simply combining both insertions. Let me specify exact anchor points in the contracts.
+
+```json
+{"contracts": "Both branches modify outlines/types/__init__.py. Branch f1 inserts hex_str, uuid4, ipv4 between line 49 (whitespace) and line 51 (# Document-specific types comment). Branch f3 inserts octal_str with a '# System-specific types' header between line 53 (paragraph) and line 56 (the email comment block). The two insertion regions are disjoint and adjacent. Use exact Regex() constructor calls matching existing style. f1 uses string concatenation for uuid4 and ipv4 multi-line patterns. f3 octal_str pattern is r\"0o[0-7]+\" (Python octal literal format, full match). Both types must be at module level for auto-export. No imports needed beyond existing Regex. The merge agent should place f1's block first (before # Document-specific types) and f3's block after paragraph, before the email comment, preserving both comment headers.", "branches": [{"tasks": ["f1"], "instructions": "In outlines/types/__init__.py, after the line 'whitespace = Regex(r\"\\s\")' (line 49) and before the line '# Document-specific types' (line 51), insert three new Regex type definitions in this exact order: hex_str = Regex(r\"0x[0-9a-fA-F]+|[0-9a-fA-F]+\"), uuid4 = Regex(r\"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89a-fA-F][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\"), ipv4 = Regex(r\"(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\"). Follow existing style: use raw strings, and for uuid4 and ipv4 use string concatenation if the pattern is too long for one line. Add no imports."}, {"tasks": ["f3"], "instructions": "In outlines/types/__init__.py, after the line 'paragraph = Regex(...)' (line 53) and before the email comment block (line 56), insert a comment header '# System-specific types' followed by octal_str = Regex(r\"0o[0-7]+\"). This matches Python octal literal format (0o prefix required, digits 0-7 only). Full string match, no whitespace trimming. No imports needed beyond existing Regex."}]}
+```

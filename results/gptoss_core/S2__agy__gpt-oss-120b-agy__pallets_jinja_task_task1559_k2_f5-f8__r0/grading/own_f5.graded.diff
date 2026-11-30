@@ -1,0 +1,71 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..925faea 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -452,6 +452,8 @@ class InternationalizationExtension(Extension):
+             if plural:
+                 plural = self._trim_whitespace(plural)
+ 
++        # Validate translation variables according to new i18n rules
++        self._validate_trans_variables(variables, parser, lineno)
+         node = self._make_node(
+             singular,
+             plural,
+@@ -469,6 +471,57 @@ class InternationalizationExtension(Extension):
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 
++    def _validate_trans_expression(self, name: str, expr: nodes.Expr, parser, lineno: int) -> None:
++        """Validate a single expression used in a trans block.
++
++        Allowed expression types: Const, Name, Call (with Name function),
++        Getattr, Filter, Test. Any other type raises a TemplateAssertionError.
++        """
++        allowed = (
++            nodes.Const,
++            nodes.Name,
++            nodes.Call,
++            nodes.Getattr,
++            nodes.Filter,
++            nodes.Test,
++        )
++        if not isinstance(expr, allowed):
++            parser.fail(
++                f"Invalid expression type for variable '{name}' in translation block: {type(expr).__name__}",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++        # If it's a Call, ensure the callee is a Name (simple function call)
++        if isinstance(expr, nodes.Call) and not isinstance(expr.node, nodes.Name):
++            parser.fail(
++                f"Complex function call not allowed for variable '{name}' in translation block",
++                lineno,
++                exc=TemplateSyntaxError,
++            )
++
++    def _validate_trans_variables(self, variables: t.Dict[str, nodes.Expr], parser, lineno: int) -> None:
++        """Validate variable names and expressions used in a trans block.
++
++        - Names must be valid Python identifiers.
++        - Names must not conflict with gettext function names.
++        - Expressions are validated via _validate_trans_expression.
++        """
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name '{name}' in translation block; must be a valid Python identifier",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in GETTEXT_FUNCTIONS:
++                parser.fail(
++                    f"Variable name '{name}' in translation block conflicts with translation function name",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++
+     def _parse_block(
+         self, parser: "Parser", allow_pluralize: bool
+     ) -> t.Tuple[t.List[str], str]:

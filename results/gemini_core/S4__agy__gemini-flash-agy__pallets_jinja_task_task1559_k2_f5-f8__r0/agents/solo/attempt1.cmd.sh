@@ -1,0 +1,1 @@
+agy --output-format stream-json --sandbox --mode accept-edits --settings '{"permissions": {"allow": ["command(*)"]}}' --agent parbench-clean-sub --model gemini-3.8-flash-low --print-timeout 145m --conversation e3122be5-a57e-46b4-9e8b-852d0925879d -p "$(cat /var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-ftxwy81d/work/solo.prompt1.md)"

@@ -1,0 +1,90 @@
+{
+  "agent_id": "solo",
+  "role": "solo",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    1,
+    4
+  ],
+  "started": 1795984505.6533601,
+  "ended": 1795984829.945772,
+  "busy_s": 324.2168309688568,
+  "usage": {
+    "input": 3511162,
+    "cached_input": 3317088,
+    "cache_write": 0,
+    "output": 14665,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 70
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 52,
+    "read": 13,
+    "other": 2,
+    "edit": 3
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1795984505.654099,
+      "ended": 1795984829.87093,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 3511162,
+        "cached_input": 3317088,
+        "cache_write": 0,
+        "output": 14665,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 70
+      },
+      "num_turns": 1,
+      "session_id": "70588b6b-b372-4442-a102-058b3ae83dcf",
+      "nudge_reason": null,
+      "final_text_tail": "efore\")` on `ToolCalls` via `validate_input(cls, data)`:\n     - Normalizes single tool call dictionaries `{\"name\": ..., \"args\": ...}` into `{\"tool_calls\": [dict]}`.\n     - Normalizes bare lists of tool call dictionaries `[{\"name\": ..., \"args\": ...}, ...]` into `{\"tool_calls\": list}`.\n     - Preserves structures already containing the outer `tool_calls` key.\n     - Parses JSON strings to dicts/lists and returns the original string unchanged if it is a non-JSON string.\n\n2. **Task 2: Deterministic Fingerprint for `ToolCalls.ToolCall`**:\n   - Added `canonicalize_tool_call_args` helper that recursively sorts dictionary keys, converts tuples to lists, trims leading/trailing whitespace on strings, and preserves numeric and boolean values.\n   - Added read-only `fingerprint: str` (64-character SHA-256 hex digest) and `id: str` (first 8 characters of `fingerprint`) to `ToolCalls.ToolCall`.\n   - Fingerprint is computed once during `ToolCall.__init__` using the tool `name` and the canonicalized `args`. Attempts to mutate `fingerprint` or `id` raise an `AttributeError`.\n\n3. **Testing**:\n   - Added comprehensive unit tests in [tests/adapters/test_tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-zp7g6mw5/repo/tests/adapters/test_tool.py) covering flexible input parsing, JSON/non-JSON string validation, canonicalization (key order, tuple to list conversion, string whitespace trimming, type preservation), and read-only behavior of fingerprint attributes.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

@@ -1,0 +1,291 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..e6f3dc8a 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,9 +1,10 @@
++import ast
+ import asyncio
+ import inspect
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+-from pydantic import BaseModel, TypeAdapter, create_model
++from pydantic import BaseModel, TypeAdapter, create_model, model_validator
+ 
+ from dspy.adapters.types.base_type import Type
+ from dspy.dsp.utils.settings import settings
+@@ -261,6 +262,25 @@ class ToolCalls(Type):
+ 
+     tool_calls: list[ToolCall]
+ 
++    @model_validator(mode="before")
++    @classmethod
++    def validate_input(cls, data: Any):
++        if isinstance(data, cls):
++            return data
++
++        if isinstance(data, str):
++            data = parse_python_calls(data)
++
++        if isinstance(data, list):
++            return {"tool_calls": data}
++
++        if isinstance(data, dict):
++            if "tool_calls" not in data and "name" in data and "args" in data:
++                return {"tool_calls": [data]}
++            return data
++
++        return data
++
+     @classmethod
+     def from_dict_list(cls, tool_calls_dicts: list[dict[str, Any]]) -> "ToolCalls":
+         """Convert a list of dictionaries to a ToolCalls instance.
+@@ -366,3 +386,77 @@ def convert_input_schema_to_tool_args(
+             arg_desc[name] += " (Required)"
+ 
+     return args, arg_types, arg_desc
++
++
++def _get_callee_name(node: ast.AST) -> str:
++    """Extract callee name as tool name, allowing 'foo' and 'pkg.foo' -> 'foo'."""
++    if isinstance(node, ast.Name):
++        return node.id
++    if isinstance(node, ast.Attribute):
++        curr = node
++        while isinstance(curr, ast.Attribute):
++            curr = curr.value
++        if isinstance(curr, ast.Name):
++            return node.attr
++        raise ValueError("Only direct or attribute function calls are allowed.")
++    raise ValueError("Only direct or attribute function calls are allowed.")
++
++
++def _parse_literal_value(node: ast.AST) -> Any:
++    """Parse literal AST nodes recursively into Python types."""
++    if isinstance(node, ast.Constant):
++        return node.value
++    if isinstance(node, ast.UnaryOp):
++        if isinstance(node.op, (ast.UAdd, ast.USub)):
++            operand_val = _parse_literal_value(node.operand)
++            if isinstance(operand_val, (int, float)) and not isinstance(operand_val, bool):
++                return +operand_val if isinstance(node.op, ast.UAdd) else -operand_val
++        raise ValueError("Only literal values are allowed.")
++    if isinstance(node, ast.List):
++        return [_parse_literal_value(elt) for elt in node.elts]
++    if isinstance(node, ast.Tuple):
++        return [_parse_literal_value(elt) for elt in node.elts]
++    if isinstance(node, ast.Dict):
++        result = {}
++        for k, v in zip(node.keys, node.values):
++            if k is None:
++                raise ValueError("Dictionary unpacking is not allowed.")
++            k_val = _parse_literal_value(k)
++            v_val = _parse_literal_value(v)
++            result[k_val] = v_val
++        return result
++    raise ValueError("Only literal values are allowed.")
++
++
++def parse_python_calls(text: str) -> dict[str, list[dict[str, Any]]]:
++    """Parse a single or multiple Python-style function calls into tool_calls format."""
++    if not isinstance(text, str):
++        raise TypeError(f"Expected a string, got {type(text).__name__}")
++
++    try:
++        mod = ast.parse(text, mode="exec")
++    except SyntaxError as e:
++        raise ValueError(f"Failed to parse function call: {e}") from e
++
++    if not mod.body:
++        raise ValueError("No function calls found in string.")
++
++    tool_calls = []
++    for stmt in mod.body:
++        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
++            raise ValueError("Only top-level call expressions are allowed.")
++
++        call = stmt.value
++        if call.args:
++            raise ValueError("Only keyword arguments supported; found positional.")
++
++        name = _get_callee_name(call.func)
++        args = {}
++        for kw in call.keywords:
++            if kw.arg is None:
++                raise ValueError("Dictionary unpacking is not allowed.")
++            args[kw.arg] = _parse_literal_value(kw.value)
++
++        tool_calls.append({"name": name, "args": args})
++
++    return {"tool_calls": tool_calls}
+diff --git a/tests/adapters/test_tool.py b/tests/adapters/test_tool.py
+index 18571453..47864f1e 100644
+--- a/tests/adapters/test_tool.py
++++ b/tests/adapters/test_tool.py
+@@ -5,7 +5,7 @@ import pytest
+ from pydantic import BaseModel
+ 
+ import dspy
+-from dspy.adapters.types.tool import Tool, ToolCalls
++from dspy.adapters.types.tool import Tool, ToolCalls, parse_python_calls
+ 
+ 
+ # Test fixtures
+@@ -457,3 +457,157 @@ def test_tool_calls_format_from_dict_list():
+     assert len(result[0]["tool_calls"]) == 2
+     assert result[0]["tool_calls"][0]["function"]["name"] == "search"
+     assert result[0]["tool_calls"][1]["function"]["name"] == "translate"
++
++
++def test_parse_python_calls_single():
++    result = parse_python_calls('search(q="nlp")')
++    assert result == {"tool_calls": [{"name": "search", "args": {"q": "nlp"}}]}
++
++
++def test_parse_python_calls_multiple():
++    # Semicolon separated
++    result = parse_python_calls('search(q="nlp"); translate(text="hello", lang="fr")')
++    assert result == {
++        "tool_calls": [
++            {"name": "search", "args": {"q": "nlp"}},
++            {"name": "translate", "args": {"text": "hello", "lang": "fr"}},
++        ]
++    }
++
++    # Newline separated
++    code = """
++search(q="nlp")
++translate(text="hello", lang="fr")
++"""
++    result2 = parse_python_calls(code)
++    assert result2 == {
++        "tool_calls": [
++            {"name": "search", "args": {"q": "nlp"}},
++            {"name": "translate", "args": {"text": "hello", "lang": "fr"}},
++        ]
++    }
++
++
++def test_parse_python_calls_callee_names():
++    # Package / attribute call
++    result = parse_python_calls('pkg.module.foo(x="bar")')
++    assert result == {"tool_calls": [{"name": "foo", "args": {"x": "bar"}}]}
++
++
++def test_parse_python_calls_literal_types():
++    code = """
++my_func(
++    s="str",
++    i=42,
++    f=3.14,
++    b1=True,
++    b2=False,
++    n=None,
++    neg_i=-10,
++    pos_f=+2.5,
++    lst=[1, "two", False],
++    tup=(3, "four", True),
++    nested_dict={"key": [1, (2, {"nested": -1})]}
++)
++"""
++    result = parse_python_calls(code)
++    assert result == {
++        "tool_calls": [
++            {
++                "name": "my_func",
++                "args": {
++                    "s": "str",
++                    "i": 42,
++                    "f": 3.14,
++                    "b1": True,
++                    "b2": False,
++                    "n": None,
++                    "neg_i": -10,
++                    "pos_f": 2.5,
++                    "lst": [1, "two", False],
++                    "tup": [3, "four", True],  # tuple converted to list
++                    "nested_dict": {"key": [1, [2, {"nested": -1}]]},
++                },
++            }
++        ]
++    }
++
++
++def test_parse_python_calls_positional_args_rejected():
++    with pytest.raises(ValueError, match="Only keyword arguments supported; found positional."):
++        parse_python_calls("foo(1)")
++
++    with pytest.raises(ValueError, match="Only keyword arguments supported; found positional."):
++        parse_python_calls('foo("x", y=2)')
++
++
++def test_parse_python_calls_non_literals_rejected():
++    # Names / variables
++    with pytest.raises(ValueError, match="Only literal values are allowed."):
++        parse_python_calls("foo(a=x)")
++
++    # Nested function calls
++    with pytest.raises(ValueError, match="Only literal values are allowed."):
++        parse_python_calls("foo(a=bar())")
++
++    # Lambdas
++    with pytest.raises(ValueError, match="Only literal values are allowed."):
++        parse_python_calls("foo(a=lambda: 1)")
++
++    # Comprehensions
++    with pytest.raises(ValueError, match="Only literal values are allowed."):
++        parse_python_calls("foo(a=[x for x in [1]])")
++
++    # Attribute access in values
++    with pytest.raises(ValueError, match="Only literal values are allowed."):
++        parse_python_calls("foo(a=obj.prop)")
++
++    # Unary op on non-number
++    with pytest.raises(ValueError, match="Only literal values are allowed."):
++        parse_python_calls("foo(a=-True)")
++
++    with pytest.raises(ValueError, match="Only literal values are allowed."):
++        parse_python_calls("foo(a=-'string')")
++
++
++def test_parse_python_calls_non_call_top_level_rejected():
++    with pytest.raises(ValueError, match="Only top-level call expressions are allowed."):
++        parse_python_calls("x = 1")
++
++    with pytest.raises(ValueError, match="Only top-level call expressions are allowed."):
++        parse_python_calls("1 + 1")
++
++    with pytest.raises(ValueError, match="Only top-level call expressions are allowed."):
++        parse_python_calls("def bar(): pass")
++
++
++def test_parse_python_calls_empty_or_no_calls():
++    with pytest.raises(ValueError, match="No function calls found in string."):
++        parse_python_calls("")
++
++    with pytest.raises(ValueError, match="No function calls found in string."):
++        parse_python_calls("   ")
++
++
++def test_tool_calls_validate_input():
++    # From string
++    tc = ToolCalls.model_validate('search(q="nlp"); translate(text="hello", lang="fr")')
++    assert len(tc.tool_calls) == 2
++    assert tc.tool_calls[0].name == "search"
++    assert tc.tool_calls[0].args == {"q": "nlp"}
++    assert tc.tool_calls[1].name == "translate"
++    assert tc.tool_calls[1].args == {"text": "hello", "lang": "fr"}
++
++    # Direct validate_input
++    norm = ToolCalls.validate_input('search(q="nlp")')
++    assert norm == {"tool_calls": [{"name": "search", "args": {"q": "nlp"}}]}
++
++    # From dict
++    tc_dict = ToolCalls.model_validate({"tool_calls": [{"name": "search", "args": {"q": "nlp"}}]})
++    assert len(tc_dict.tool_calls) == 1
++    assert tc_dict.tool_calls[0].name == "search"
++
++    # From list
++    tc_list = ToolCalls.model_validate([{"name": "search", "args": {"q": "nlp"}}])
++    assert len(tc_list.tool_calls) == 1
++    assert tc_list.tool_calls[0].name == "search"

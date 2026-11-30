@@ -1,0 +1,91 @@
+diff --git a/outlines/types/__init__.py b/outlines/types/__init__.py
+index 85af9ad..f1027cf 100644
+--- a/outlines/types/__init__.py
++++ b/outlines/types/__init__.py
+@@ -47,6 +47,20 @@ digit = Regex(r"\d")
+ char = Regex(r"\w")
+ newline = Regex(r"(\r\n|\r|\n)")  # Matched new lines on Linux, Windows & MacOS
+ whitespace = Regex(r"\s")
++hex_str = Regex(r"(0[xX])?[0-9a-fA-F]+")
++uuid4 = Regex(
++    r"[0-9a-fA-F]{8}-"
++    r"[0-9a-fA-F]{4}-"
++    r"4[0-9a-fA-F]{3}-"
++    r"[89abAB][0-9a-fA-F]{3}-"
++    r"[0-9a-fA-F]{12}"
++)
++ipv4 = Regex(
++    r"(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\."
++    r"(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\."
++    r"(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\."
++    r"(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
++)
+ 
+ # Document-specific types
+ sentence = Regex(r"[A-Z].*\s*[.!?]")
+diff --git a/tests/types/test_custom_types.py b/tests/types/test_custom_types.py
+index 691b681..a9f8421 100644
+--- a/tests/types/test_custom_types.py
++++ b/tests/types/test_custom_types.py
+@@ -61,6 +61,61 @@ from outlines.types.dsl import to_regex
+         (types.paragraph, "One sentence. Two sentences.\n\n", True),
+         (types.paragraph, "One sentence. invalid sentence.", False),
+         (types.paragraph, "One sentence. Invalid sentence\n", False),
++        (types.hex_str, "0", True),
++        (types.hex_str, "a", True),
++        (types.hex_str, "F", True),
++        (types.hex_str, "123", True),
++        (types.hex_str, "deadbeef", True),
++        (types.hex_str, "DEADBEEF", True),
++        (types.hex_str, "0x123", True),
++        (types.hex_str, "0X123", True),
++        (types.hex_str, "0xdeadbeef", True),
++        (types.hex_str, "0XDEADBEEF", True),
++        (types.hex_str, "0xaBcD", True),
++        (types.hex_str, "0x0", True),
++        (types.hex_str, "", False),
++        (types.hex_str, "0x", False),
++        (types.hex_str, "0X", False),
++        (types.hex_str, "0xg", False),
++        (types.hex_str, "xyz", False),
++        (types.hex_str, "0x123z", False),
++        (types.uuid4, "c9a646d3-9c61-4cd9-bc19-470a6224968f", True),
++        (types.uuid4, "C9A646D3-9C61-4CD9-BC19-470A6224968F", True),
++        (types.uuid4, "00000000-0000-4000-8000-000000000000", True),
++        (types.uuid4, "ffffffff-ffff-4fff-bfff-ffffffffffff", True),
++        (types.uuid4, "123e4567-e89b-42d3-a456-426614174000", True),
++        (types.uuid4, "123e4567-e89b-42d3-8456-426614174000", True),
++        (types.uuid4, "123e4567-e89b-42d3-9456-426614174000", True),
++        (types.uuid4, "123e4567-e89b-42d3-b456-426614174000", True),
++        (types.uuid4, "123e4567-e89b-42d3-A456-426614174000", True),
++        (types.uuid4, "123e4567-e89b-42d3-B456-426614174000", True),
++        (types.uuid4, "123e4567-e89b-12d3-a456-426614174000", False),
++        (types.uuid4, "123e4567-e89b-52d3-a456-426614174000", False),
++        (types.uuid4, "123e4567-e89b-42d3-7456-426614174000", False),
++        (types.uuid4, "123e4567-e89b-42d3-c456-426614174000", False),
++        (types.uuid4, "123e4567-e89b-42d3-a456-42661417400", False),
++        (types.uuid4, "123e4567-e89b-42d3-a456-4266141740000", False),
++        (types.uuid4, "123e4567e89b42d3a456426614174000", False),
++        (types.uuid4, "123e4567-e89b-42d3-a456-42661417400g", False),
++        (types.uuid4, "", False),
++        (types.ipv4, "0.0.0.0", True),
++        (types.ipv4, "127.0.0.1", True),
++        (types.ipv4, "192.168.1.1", True),
++        (types.ipv4, "255.255.255.255", True),
++        (types.ipv4, "10.0.0.1", True),
++        (types.ipv4, "8.8.8.8", True),
++        (types.ipv4, "172.16.254.1", True),
++        (types.ipv4, "256.0.0.1", False),
++        (types.ipv4, "192.168.1.256", False),
++        (types.ipv4, "1.2.3", False),
++        (types.ipv4, "1.2.3.4.5", False),
++        (types.ipv4, "01.02.03.04", False),
++        (types.ipv4, "192.168.01.1", False),
++        (types.ipv4, "abc.def.ghi.jkl", False),
++        (types.ipv4, "192.168.1.1.", False),
++        (types.ipv4, ".192.168.1.1", False),
++        (types.ipv4, "192.168.1", False),
++        (types.ipv4, "", False),
+     ],
+ )
+ def test_type_regex(custom_type, test_string, should_match):

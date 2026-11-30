@@ -1,0 +1,80 @@
+diff --git a/tiktoken/core.py b/tiktoken/core.py
+index 6bc9736..00605b2 100644
+--- a/tiktoken/core.py
++++ b/tiktoken/core.py
+@@ -82,7 +82,9 @@ class Encoding:
+         *,
+         allowed_special: Literal["all"] | AbstractSet[str] = set(),  # noqa: B006
+         disallowed_special: Literal["all"] | Collection[str] = "all",
+-    ) -> list[int]:
++        chunk_size: int | None = None,
++        return_repeated_pattern: bool = False,
++    ) -> list[int] | list[list[int]] | tuple[list[int], dict[tuple[int, int], int]] | list[dict]:
+         """Encodes a string into tokens.
+ 
+         Special tokens are artificial tokens used to unlock capabilities from a model,
+@@ -97,6 +99,12 @@ class Encoding:
+         - Setting `allowed_special` to "all" will cause this function to treat all text
+           corresponding to special tokens to be encoded as special tokens.
+ 
++        Additional options:
++        - `chunk_size`: when set, the text is split into segments of at most this many
++          characters, and the result is a list of token lists, one per chunk.
++        - `return_repeated_pattern`: when True, also returns a dictionary of the top 3
++          most frequent adjacent token pairs and their occurrence counts.
++
+         ```
+         >>> enc.encode("hello world")
+         [31373, 995]
+@@ -120,8 +128,22 @@ class Encoding:
+             if match := _special_token_regex(disallowed_special).search(text):
+                 raise_disallowed_special_token(match.group())
+ 
++        if chunk_size is not None:
++            chunks = [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
++            token_lists = []
++            for chunk in chunks:
++                try:
++                    tokens = self._core_bpe.encode(chunk, allowed_special)
++                except UnicodeEncodeError:
++                    fixed = chunk.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
++                    tokens = self._core_bpe.encode(fixed, allowed_special)
++                token_lists.append(tokens)
++            if return_repeated_pattern:
++                return token_lists, _top_repeated_patterns(token_lists)
++            return token_lists
++
+         try:
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
+         except UnicodeEncodeError:
+             # BPE operates on bytes, but the regex operates on unicode. If we pass a str that is
+             # invalid UTF-8 to Rust, it will rightfully complain. Here we do a quick and dirty
+@@ -130,7 +152,11 @@ class Encoding:
+             # string, but given that this is input we want to support, maybe that's okay.
+             # Also we use errors="replace" to handle weird things like lone surrogates.
+             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+-            return self._core_bpe.encode(text, allowed_special)
++            tokens = self._core_bpe.encode(text, allowed_special)
++
++        if return_repeated_pattern:
++            return tokens, _top_repeated_patterns([tokens])
++        return tokens
+ 
+     def encode_to_numpy(
+         self,
+@@ -422,6 +448,14 @@ class Encoding:
+         self.__init__(**value)
+ 
+ 
++def _top_repeated_patterns(token_lists: list[list[int]]) -> dict[tuple[int, int], int]:
++    counts: dict[tuple[int, int], int] = {}
++    for tokens in token_lists:
++        for a, b in zip(tokens, tokens[1:]):
++            counts[(a, b)] = counts.get((a, b), 0) + 1
++    return dict(sorted(counts.items(), key=lambda item: item[1], reverse=True)[:3])
++
++
+ @functools.lru_cache(maxsize=128)
+ def _special_token_regex(tokens: frozenset[str]) -> "regex.Pattern[str]":
+     inner = "|".join(regex.escape(token) for token in tokens)

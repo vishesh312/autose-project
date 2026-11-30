@@ -1,0 +1,34 @@
+# Barebones S3 variants (s3-iter) on the base FP8 model with OpenCode: 5 variants x 2 bundles (click, jinja1621 = the s3v3_agy iteration set).
+# Compute budget: must end by 16:00 IST 2026-11-30 (autopilot9 stops it then). Click runs first.
+name: qwen27b_s3v3_fp8
+dataset: external/CooperBench/dataset
+subset: core
+k:
+- 2
+bundles_per_pool: 1
+seed: 0
+strategies:
+- S3@force
+- S3@lead
+- S3@assisted
+- S3@split
+- S3@workflow
+harnesses:
+- opencode
+host_harnesses:
+- opencode
+models:
+- qwen3.8-27b-fp8-vllm
+repeats: 1
+agent_timeout_s: 4800
+max_turns: 100
+max_nudges: 1
+max_parallel_runs: 2
+grade_parallel: 2
+merge:
+  modes:
+  - naive
+  - agent
+pools:
+- pallets_click_task/task2800
+- pallets_jinja_task/task1621

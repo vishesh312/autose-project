@@ -1,0 +1,74 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..4b1b22e 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,6 +228,9 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param on_exit: an optional callback function to be invoked when the
++                    context exits. The callback receives the context object
++                    as its argument.
+ 
+     .. versionchanged:: 8.2
+         The ``protected_args`` attribute is deprecated and will be removed in
+@@ -280,6 +283,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -431,6 +435,7 @@ class Context:
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+         self._exit_stack = ExitStack()
++        self.on_exit: t.Callable[[Context], t.Any] | None = on_exit
+ 
+     @property
+     def protected_args(self) -> list[str]:
+@@ -607,6 +612,11 @@ class Context:
+         :meth:`call_on_close`, and exit all context managers entered
+         with :meth:`with_resource`.
+         """
++        if self.on_exit is not None:
++            try:
++                self.on_exit(self)
++            except Exception:
++                pass
+         self._exit_stack.close()
+         # In case the context is reused, create a new exit stack.
+         self._exit_stack = ExitStack()
+@@ -1123,6 +1133,7 @@ class Command:
+         info_name: str | None,
+         args: list[str],
+         parent: Context | None = None,
++        on_exit: t.Callable[[Context], t.Any] | None = None,
+         **extra: t.Any,
+     ) -> Context:
+         """This function when given an info name and arguments will kick
+@@ -1139,6 +1150,8 @@ class Command:
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
++        :param on_exit: an optional callback function to be invoked when the
++                        context exits.
+         :param extra: extra keyword arguments forwarded to the context
+                       constructor.
+ 
+@@ -1149,7 +1162,13 @@ class Command:
+             if key not in extra:
+                 extra[key] = value
+ 
+-        ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
++        ctx = self.context_class(
++            self,
++            info_name=info_name,
++            parent=parent,
++            on_exit=on_exit,
++            **extra,
++        )
+ 
+         with ctx.scope(cleanup=False):
+             self.parse_args(ctx, args)

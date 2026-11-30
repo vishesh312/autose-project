@@ -1,0 +1,126 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 666ad68..83235dd 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -228,8 +228,12 @@ class Context:
+         value is not set, it defaults to the value from the parent
+         context. ``Command.show_default`` overrides this default for the
+         specific command.
++    :param max_resources: the maximum number of resources that can be
++        registered with :meth:`with_resource`. If not set, it defaults to
++        the value from the parent context (or ``None`` for unlimited).
+ 
+     .. versionchanged:: 8.2
++        Added the ``max_resources`` parameter.
+         The ``protected_args`` attribute is deprecated and will be removed in
+         Click 9.0. ``args`` will contain remaining unparsed tokens.
+ 
+@@ -280,6 +284,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        max_resources: int | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -427,6 +432,17 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default: bool | None = show_default
+ 
++        if max_resources is None and parent is not None:
++            max_resources = parent.max_resources
++
++        #: The maximum number of resources that can be registered.
++        self.max_resources: int | None = max_resources
++
++        if parent is not None:
++            self._resource_tracker: list[int] = parent._resource_tracker
++        else:
++            self._resource_tracker = [0]
++
+         self._close_callbacks: list[t.Callable[[], t.Any]] = []
+         self._depth = 0
+         self._parameter_source: dict[str, ParameterSource] = {}
+@@ -588,6 +604,11 @@ class Context:
+ 
+         .. versionadded:: 8.0
+         """
++        if self.max_resources is not None and self._resource_tracker[0] >= self.max_resources:
++            raise RuntimeError(
++                f"Maximum number of resources ({self.max_resources}) reached."
++            )
++        self._resource_tracker[0] += 1
+         return self._exit_stack.enter_context(context_manager)
+ 
+     def call_on_close(self, f: t.Callable[..., t.Any]) -> t.Callable[..., t.Any]:
+diff --git a/tests/test_context.py b/tests/test_context.py
+index 5bd618b..3c933d9 100644
+--- a/tests/test_context.py
++++ b/tests/test_context.py
+@@ -423,6 +423,44 @@ def test_with_resource():
+     assert rv == [0]
+ 
+ 
++def test_max_resources():
++    @contextmanager
++    def manager():
++        yield
++
++    ctx = click.Context(click.Command("test"), max_resources=2)
++
++    with ctx.scope():
++        ctx.with_resource(manager())
++        ctx.with_resource(manager())
++        with pytest.raises(RuntimeError, match="Maximum number of resources"):
++            ctx.with_resource(manager())
++
++
++def test_max_resources_parent_child():
++    @contextmanager
++    def manager():
++        yield
++
++    parent = click.Context(click.Command("parent"), max_resources=2)
++    child = click.Context(click.Command("child"), parent=parent)
++
++    assert child.max_resources == 2
++    assert child._resource_tracker is parent._resource_tracker
++
++    with parent.scope():
++        parent.with_resource(manager())
++
++    with child.scope():
++        child.with_resource(manager())
++        with pytest.raises(RuntimeError, match="Maximum number of resources"):
++            child.with_resource(manager())
++
++    with parent.scope():
++        with pytest.raises(RuntimeError, match="Maximum number of resources"):
++            parent.with_resource(manager())
++
++
+ def test_make_pass_decorator_args(runner):
+     """
+     Test to check that make_pass_decorator doesn't consume arguments based on
+diff --git a/tests/test_shell_completion.py b/tests/test_shell_completion.py
+index 3e7a2bd..9319a14 100644
+--- a/tests/test_shell_completion.py
++++ b/tests/test_shell_completion.py
+@@ -414,3 +414,17 @@ def test_add_completion_class_decorator():
+     # Using `add_completion_class` as a decorator adds the new shell immediately
+     assert "mysh" in click.shell_completion._available_shells
+     assert click.shell_completion._available_shells["mysh"] is MyshComplete
++
++
++def test_completion_with_max_resources():
++    cli = Group("cli", commands=[Command("sub")])
++    comp = ShellComplete(cli, {"max_resources": 5}, cli.name, "_CLICK_COMPLETE")
++    words = [c.value for c in comp.get_completions([], "s")]
++    assert words == ["sub"]
++
++    ctx = click.shell_completion._resolve_context(
++        cli, {"max_resources": 10}, cli.name, ["sub"]
++    )
++    assert ctx.max_resources == 10
++    assert ctx.parent.max_resources == 10
++    assert ctx._resource_tracker is ctx.parent._resource_tracker

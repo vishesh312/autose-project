@@ -1,0 +1,33 @@
+Traceback (most recent call last):
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 84, in one
+    execute_run(cfg, b, StrategySpec.parse(s), get_harness(h), models[m], r, run_dir)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/runner.py", line 179, in execute_run
+    res = run_strategy(ctx, spec)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 754, in run_strategy
+    return run_s0(ctx, spec)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 183, in run_s0
+    for f, (rec, patch) in zip(ctx.bundle.features, ex.map(one, ctx.bundle.features)):
+                           ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/_base.py", line 619, in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/_base.py", line 317, in _result_or_cancel
+    return fut.result(timeout)
+           ~~~~~~~~~~^^^^^^^^^
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/_base.py", line 456, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/_base.py", line 401, in __get_result
+    raise self._exception
+  File "/Users/vishesh/.local/share/uv/python/cpython-3.13.2-macos-aarch64-none/lib/python3.13/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 176, in one
+    return rec, _collect(ctx, c, base, rec)
+                ~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/strategies.py", line 128, in _collect
+    patch = c.diff_against(base, exclude=ctx.harness.repo_artifacts)
+  File "/Users/vishesh/College/4-1/ASE/autose-s3/src/parbench/sandbox.py", line 261, in diff_against
+    raise RuntimeError(f"diff failed: {r.stderr[-1000:]}")
+RuntimeError: diff failed: fatal: not a git repository (or any of the parent directories): .git
+

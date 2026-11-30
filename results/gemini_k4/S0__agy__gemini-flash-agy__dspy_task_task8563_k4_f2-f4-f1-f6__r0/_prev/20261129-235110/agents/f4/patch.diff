@@ -1,0 +1,63 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 843eceed..fe480ae5 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,7 @@
+ import asyncio
++import hashlib
+ import inspect
++import json
+ from typing import TYPE_CHECKING, Any, Callable, Type, get_origin, get_type_hints
+ 
+ from jsonschema import ValidationError, validate
+@@ -254,10 +256,50 @@ class Tool(Type):
+         return f"{self.name}{desc} {arg_desc}"
+ 
+ 
++def _canonicalize(value: Any) -> Any:
++    """Recursively canonicalize arguments for fingerprint generation.
++
++    - Sort keys in dictionaries recursively.
++    - Convert tuples to lists.
++    - Strip leading/trailing whitespace from string values.
++    - Preserve numeric, boolean, and other types.
++    """
++    if isinstance(value, dict):
++        return {k: _canonicalize(value[k]) for k in sorted(value.keys())}
++    elif isinstance(value, (list, tuple)):
++        return [_canonicalize(item) for item in value]
++    elif isinstance(value, str):
++        return value.strip()
++    return value
++
++
++def _compute_fingerprint(name: str, args: dict[str, Any]) -> tuple[str, str]:
++    """Compute SHA-256 fingerprint and short id for a tool call."""
++    canonical_args = _canonicalize(args) if args is not None else {}
++    canonical_obj = {"name": name, "args": canonical_args}
++    serialized = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"))
++    fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
++    short_id = fingerprint[:8]
++    return fingerprint, short_id
++
++
+ class ToolCalls(Type):
+     class ToolCall(BaseModel):
+         name: str
+         args: dict[str, Any]
++        fingerprint: str = ""
++        id: str = ""
++
++        def __init__(self, **data: Any):
++            super().__init__(**data)
++            fp, short_id = _compute_fingerprint(self.name, self.args)
++            object.__setattr__(self, "fingerprint", fp)
++            object.__setattr__(self, "id", short_id)
++
++        def __setattr__(self, name: str, value: Any):
++            if name in ("fingerprint", "id") and getattr(self, name, None):
++                raise AttributeError(f"{name} is read-only")
++            super().__setattr__(name, value)
+ 
+     tool_calls: list[ToolCall]
+ 

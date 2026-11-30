@@ -1,0 +1,166 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..47e0d85 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -390,14 +390,7 @@ class InternationalizationExtension(Extension):
+                 variables[token.value] = var = nodes.Name(token.value, "load")
+ 
+             if plural_expr is None:
+-                if isinstance(var, nodes.Call):
+-                    plural_expr = nodes.Name("_trans", "load")
+-                    variables[token.value] = plural_expr
+-                    plural_expr_assignment = nodes.Assign(
+-                        nodes.Name("_trans", "store"), var
+-                    )
+-                else:
+-                    plural_expr = var
++                plural_expr = var
+                 num_called_num = token.value == "num"
+ 
+         parser.stream.expect("block_end")
+@@ -452,6 +445,19 @@ class InternationalizationExtension(Extension):
+             if plural:
+                 plural = self._trim_whitespace(plural)
+ 
++        self._validate_trans_variables(variables, parser, lineno)
++
++        # if plural_expr is a Call, extract it to plural_expr_assignment
++        # to avoid calling it multiple times (e.g. gettext and ngettext)
++        if isinstance(plural_expr, nodes.Call):
++            plural_expr_assignment = nodes.Assign(
++                nodes.Name("_trans", "store"), plural_expr
++            )
++            plural_expr = nodes.Name("_trans", "load")
++            for k, v in list(variables.items()):
++                if v is plural_expr_assignment.node:
++                    variables[k] = plural_expr
++
+         node = self._make_node(
+             singular,
+             plural,
+@@ -469,6 +475,72 @@ class InternationalizationExtension(Extension):
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate variables used in a translation block."""
++        reserved_names = {"gettext", "ngettext", "pgettext", "npgettext", "_"}
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r}. Variable names must be valid Python identifiers.",
++                    lineno=expr.lineno or lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in reserved_names:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation function names.",
++                    lineno=expr.lineno or lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate an individual expression used in a translation block."""
++        target_lineno = expr.lineno or lineno
++        if isinstance(expr, (nodes.TemplateData, nodes.Output)):
++            parser.fail(
++                f"Expression for {name!r} contains template data or output nodes which cannot be used in translation contexts.",
++                lineno=target_lineno,
++                exc=TemplateSyntaxError,
++            )
++
++        if isinstance(expr, nodes.Call):
++            if not isinstance(expr.node, nodes.Name):
++                parser.fail(
++                    f"Expression for {name!r} is a complex nested expression that cannot be used in translation contexts.",
++                    lineno=target_lineno,
++                    exc=TemplateSyntaxError,
++                )
++            return
++
++        if isinstance(
++            expr,
++            (
++                nodes.Const,
++                nodes.Name,
++                nodes.Getattr,
++                nodes.Filter,
++                nodes.Test,
++            ),
++        ):
++            return
++
++        parser.fail(
++            f"Expression for {name!r} is a complex nested expression that cannot be used in translation contexts.",
++            lineno=target_lineno,
++            exc=TemplateSyntaxError,
++        )
++
+     def _parse_block(
+         self, parser: "Parser", allow_pluralize: bool
+     ) -> t.Tuple[t.List[str], str]:
+diff --git a/tests/test_ext.py b/tests/test_ext.py
+index b54e905..cf3b1f2 100644
+--- a/tests/test_ext.py
++++ b/tests/test_ext.py
+@@ -380,6 +380,48 @@ class TestInternationalization:
+         )
+         assert tmpl.render() == "  hello\n  world  "
+ 
++    def test_trans_variable_validation(self):
++        from jinja2.exceptions import TemplateSyntaxError
++
++        # Valid cases
++        i18n_env.from_string("{% trans x=1 %}Hello {{ x }}{% endtrans %}")
++        i18n_env.from_string("{% trans x='foo' %}Hello {{ x }}{% endtrans %}")
++        i18n_env.from_string("{% trans x=true %}Hello {{ x }}{% endtrans %}")
++        i18n_env.from_string("{% trans x=user.name %}Hello {{ x }}{% endtrans %}")
++        i18n_env.from_string("{% trans x=func() %}Hello {{ x }}{% endtrans %}")
++        i18n_env.from_string("{% trans x=user|upper %}Hello {{ x }}{% endtrans %}")
++        i18n_env.from_string("{% trans x=user is defined %}Hello {{ x }}{% endtrans %}")
++        i18n_env.from_string(
++            "{% trans count=1 %}{{ count }} user{% pluralize count %}{{ count }} users{% endtrans %}"
++        )
++        i18n_env.from_string(
++            "{% trans trimmed count=1 %}{{ count }} user{% pluralize %}{{ count }} users{% endtrans %}"
++        )
++
++        # Reserved translation function names conflict
++        for reserved in ("gettext", "ngettext", "pgettext", "npgettext", "_"):
++            with pytest.raises(TemplateSyntaxError) as exc_info:
++                i18n_env.from_string(f"{{% trans {reserved}=1 %}}test{{% endtrans %}}")
++            assert reserved in str(exc_info.value)
++            assert "conflicts with translation function names" in str(exc_info.value)
++
++            with pytest.raises(TemplateSyntaxError) as exc_info:
++                i18n_env.from_string(f"{{% trans %}}test {{{{ {reserved} }}}}{{% endtrans %}}")
++            assert reserved in str(exc_info.value)
++            assert "conflicts with translation function names" in str(exc_info.value)
++
++        # Complex call rejection
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            i18n_env.from_string("{% trans x=obj.method() %}test {{ x }}{% endtrans %}")
++        assert "x" in str(exc_info.value)
++        assert "translation contexts" in str(exc_info.value)
++
++        # Complex nested expression (e.g., binary operator) rejection
++        with pytest.raises(TemplateSyntaxError) as exc_info:
++            i18n_env.from_string("{% trans x=a + b %}test {{ x }}{% endtrans %}")
++        assert "x" in str(exc_info.value)
++        assert "translation contexts" in str(exc_info.value)
++
+     def test_extract(self):
+         from jinja2.ext import babel_extract
+ 

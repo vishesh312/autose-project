@@ -1,0 +1,59 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf23..b62b3dc41 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import base64
++import binascii
+ from enum import Enum
+ from io import BytesIO
+ from typing import (
+@@ -75,12 +76,16 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
++        try:
++            decoded_bytes = base64.b64decode(self.image, validate=True)
++        except binascii.Error:
++            decoded_bytes = self.image
++            self.image = base64.b64encode(self.image)
++
+         if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
++            guess = filetype.guess(decoded_bytes)
+             self.image_mimetype = guess.mime if guess else None
+ 
+-        self.image = base64.b64encode(self.image)
+-
+         return self
+ 
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+diff --git a/llama-index-core/tests/base/llms/test_types.py b/llama-index-core/tests/base/llms/test_types.py
+index 1a7b7479d..213891362 100644
+--- a/llama-index-core/tests/base/llms/test_types.py
++++ b/llama-index-core/tests/base/llms/test_types.py
+@@ -123,6 +123,22 @@ def test_image_block_resolve_image(png_1px: bytes, png_1px_b64: bytes):
+     img = b.resolve_image(as_base64=True)
+     assert isinstance(img, BytesIO)
+     assert img.read() == png_1px_b64
++    assert b.image_mimetype == "image/png"
++
++
++def test_image_block_already_base64(png_1px: bytes, png_1px_b64: bytes):
++    b = ImageBlock(image=png_1px_b64)
++
++    assert b.image == png_1px_b64
++    assert b.image_mimetype == "image/png"
++
++    img = b.resolve_image()
++    assert isinstance(img, BytesIO)
++    assert img.read() == png_1px
++
++    img = b.resolve_image(as_base64=True)
++    assert isinstance(img, BytesIO)
++    assert img.read() == png_1px_b64
+ 
+ 
+ def test_image_block_resolve_image_path(

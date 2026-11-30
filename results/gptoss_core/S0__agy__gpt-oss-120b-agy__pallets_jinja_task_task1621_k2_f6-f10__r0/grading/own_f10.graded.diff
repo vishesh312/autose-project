@@ -1,0 +1,129 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..266fef5 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -43,6 +43,124 @@ class BaseLoader:
+     implement a custom loading mechanism.  The environment provides a
+     `get_template` method that calls the loader's `load` method to get the
+     :class:`Template` object.
+++
+++    This class now supports template path aliasing. Aliases map an alternate
+++    name to an existing template name. They are resolved before the normal
+++    loading process begins. This enables backward‑compatible template renames
+++    without duplicating files.
+++    """
+++
+++    #: if set to `False` it indicates that the loader cannot provide access
+++    #: to the source of templates.
+++    #:
+++    #: .. versionadded:: 2.4
+++    has_source_access = True
+++
+++    def __init__(self) -> None:
+++        """Initialize the loader.
+++
+++        Sub‑classes that define their own ``__init__`` should call ``super()``
+++        to ensure alias handling is set up.
+++        """
+++        # Mapping of alias name -> target template name.
+++        self._aliases: dict[str, str] = {}
+++
+++    # ---------------------------------------------------------------------
+++    # Alias management API
+++    # ---------------------------------------------------------------------
+++    def add_alias(self, alias: str, target: str) -> None:
+++        """Add or replace an alias.
+++
+++        ``alias`` is the name used when loading a template and ``target`` is
+++        the real template name. The mapping is stored in ``self._aliases``.
+++        Overwrites any existing entry for ``alias``.
+++        """
+++        self._aliases[alias] = target
+++
+++    def remove_alias(self, alias: str) -> None:
+++        """Remove an alias if it exists. No error is raised for missing alias.
+++        """
+++        self._aliases.pop(alias, None)
+++
+++    def _resolve_alias(self, name: str) -> str:
+++        """Return the target template name for *name* if it is an alias.
+++
+++        Alias resolution is **non‑recursive** – if the target itself is also an
+++        alias the original mapping is returned unchanged.
+++        """
+++        return self._aliases.get(name, name)
+++
+++    def get_source(
+++        self, environment: "Environment", template: str
+++    ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+++        """Get the template source, filename and reload helper for a template.
+++
+++        Sub‑classes should override this method. The base implementation raises
+++        ``TemplateNotFound`` for unknown templates.
+++        """
+++        if not self.has_source_access:
+++            raise RuntimeError(
+++                f"{type(self).__name__} cannot provide access to the source"
+++            )
+++        raise TemplateNotFound(template)
+++
+++    def list_templates(self) -> t.List[str]:
+++        """Iterates over all templates.  If the loader does not support that
+++        it should raise a :exc:`TypeError` which is the default behavior.
+++        """
+++        raise TypeError("this loader cannot iterate over all templates")
+++
+++    @internalcode
+++    def load(
+++        self,
+++        environment: "Environment",
+++        name: str,
+++        globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+++    ) -> "Template":
+++        """Loads a template.  This method looks up the template in the cache
+++        or loads one by calling :meth:`get_source`.  Subclasses should not
+++        override this method as loaders working on collections of other
+++        loaders (such as :class:`PrefixLoader` or :class:`ChoiceLoader`) will
+++        not call this method but `get_source` directly.
+++        """
+++        # Resolve any alias before delegating to the subclass implementation.
+++        actual_name = self._resolve_alias(name)
+++
+++        code = None
+++        if globals is None:
+++            globals = {}
+++
+++        # first we try to get the source for this template together
+++        # with the filename and the uptodate function.
+++        source, filename, uptodate = self.get_source(environment, actual_name)
+++
+++        # try to load the code from the bytecode cache if there is a
+++        # bytecode cache configured.
+++        bcc = environment.bytecode_cache
+++        if bcc is not None:
+++            bucket = bcc.get_bucket(environment, name, filename, source)
+++            code = bucket.code
+++
+++        # if we don't have code so far (not cached, no longer up to
+++        # date) etc. we compile the template
+++        if code is None:
+++            code = environment.compile(source, name, filename)
+++
+++        # if the bytecode cache is available and the bucket doesn't
+++        # have a code so far, we give the bucket the new code and put
+++        # it back to the bytecode cache.
+++        if bcc is not None and bucket.code is None:
+++            bucket.code = code
+++            bcc.set_bucket(bucket)
+++
+++        return environment.template_class.from_code(
+++            environment, code, globals, uptodate
+++        )
++
++    """Baseclass for all loaders.  Subclass this and override `get_source` to
++    implement a custom loading mechanism.  The environment provides a
++    `get_template` method that calls the loader's `load` method to get the
++    :class:`Template` object.
+ 
+     A very basic example for a loader that looks up templates on the file
+     system could look like this::

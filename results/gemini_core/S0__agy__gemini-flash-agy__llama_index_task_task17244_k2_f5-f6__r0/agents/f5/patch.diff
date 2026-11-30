@@ -1,0 +1,58 @@
+diff --git a/llama-index-core/llama_index/core/base/llms/types.py b/llama-index-core/llama_index/core/base/llms/types.py
+index 00e30cf23..3108784e8 100644
+--- a/llama-index-core/llama_index/core/base/llms/types.py
++++ b/llama-index-core/llama_index/core/base/llms/types.py
+@@ -75,14 +75,19 @@ class ImageBlock(BaseModel):
+         if not self.image:
+             return self
+ 
+-        if not self.image_mimetype:
+-            guess = filetype.guess(self.image)
+-            self.image_mimetype = guess.mime if guess else None
+-
++        self.image_mimetype = self.get_image_mimetype()
+         self.image = base64.b64encode(self.image)
+ 
+         return self
+ 
++    def get_image_mimetype(self) -> str | None:
++        """Get the image mimetype, guessing it when possible and caching the result."""
++        if not self.image_mimetype and self.image:
++            guess = filetype.guess(self.image)
++            self.image_mimetype = guess.mime if guess else None
++
++        return self.image_mimetype
++
+     def resolve_image(self, as_base64: bool = False) -> BytesIO:
+         """Resolve an image such that PIL can read it.
+ 
+diff --git a/llama-index-core/tests/base/llms/test_types.py b/llama-index-core/tests/base/llms/test_types.py
+index 1a7b7479d..2e2ec14cf 100644
+--- a/llama-index-core/tests/base/llms/test_types.py
++++ b/llama-index-core/tests/base/llms/test_types.py
+@@ -165,3 +165,25 @@ def test_image_block_store_as_anyurl():
+     url_str = "http://example.com"
+     b = ImageBlock(url=url_str)
+     assert b.url == AnyUrl(url=url_str)
++
++
++def test_image_block_get_image_mimetype(png_1px: bytes):
++    # If image_mimetype is already provided, it should be returned directly
++    b = ImageBlock(image=png_1px, image_mimetype="image/custom")
++    assert b.get_image_mimetype() == "image/custom"
++    assert b.image_mimetype == "image/custom"
++
++    # If image_mimetype is None, get_image_mimetype computes it and caches it
++    b = ImageBlock(image=png_1px)
++    assert b.get_image_mimetype() == "image/png"
++    assert b.image_mimetype == "image/png"
++
++    # Block without image
++    b = ImageBlock(url="http://example.com/test.png")
++    assert b.get_image_mimetype() is None
++    assert b.image_mimetype is None
++
++    # Block without image but with explicit mimetype
++    b = ImageBlock(url="http://example.com/test.png", image_mimetype="image/png")
++    assert b.get_image_mimetype() == "image/png"
++    assert b.image_mimetype == "image/png"

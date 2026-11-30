@@ -1,0 +1,88 @@
+{
+  "agent_id": "f4",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    4
+  ],
+  "started": 1796020710.5073469,
+  "ended": 1796021322.3885992,
+  "busy_s": 611.8061237335205,
+  "usage": {
+    "input": 7588545,
+    "cached_input": 7240210,
+    "cache_write": 0,
+    "output": 12776,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 136
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 85,
+    "read": 40,
+    "edit": 10
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796020710.5087621,
+      "ended": 1796021322.3148859,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 7588545,
+        "cached_input": 7240210,
+        "cache_write": 0,
+        "output": 12776,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 136
+      },
+      "num_turns": 1,
+      "session_id": "a14bf155-e354-45a9-adbf-6d7061e87fc1",
+      "nudge_reason": null,
+      "final_text_tail": " in `Context` and updated the shell completion mechanism.\n\n### Summary of Changes\n\n1. **`src/click/core.py`**:\n   - Added `cleanup_timeout: float | None = None` to `Context.__init__` with docstring documentation.\n   - Inherits `cleanup_timeout` from parent context if not explicitly provided.\n   - Validated `cleanup_timeout`: ensures it is a positive numeric float/int (`> 0`) when specified and raises `ValueError` for zero, negative, or non-numeric/boolean values.\n   - Updated `Context.close()` to enforce the timeout during cleanup when configured using a background daemon worker thread. When the timeout expires, it logs the timeout event at both `ERROR` and `WARNING` levels on the `click.core` logger and returns gracefully without hanging. If cleanup completes within the timeout, any exception raised during exit stack closure is propagated normally.\n\n2. **`src/click/shell_completion.py`**:\n   - Updated `ShellComplete.get_completions` to ensure `ctx.close()` is called in a `finally` block, respecting context cleanup and timeout behavior.\n\n3. **Tests**:\n   - Added tests in `tests/test_context.py` covering `cleanup_timeout` validation (valid positive floats, rejecting 0, negative values, and non-numeric types), inheritance from parent contexts, normal cleanup completion within timeout, and timeout handling when cleanup exceeds the specified duration.\n   - Added tests in `tests/test_shell_completion.py` ensuring context cleanup with timeout is respected during shell completions.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}

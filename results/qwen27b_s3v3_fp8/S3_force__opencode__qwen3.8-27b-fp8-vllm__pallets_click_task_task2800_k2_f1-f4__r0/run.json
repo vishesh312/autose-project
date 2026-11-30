@@ -1,0 +1,275 @@
+{
+  "run": {
+    "experiment": "qwen27b_s3v3_fp8",
+    "bundle": "pallets_click_task/task2800/k2/f1-f4",
+    "pool": "pallets_click_task/task2800",
+    "k": 2,
+    "features": [
+      1,
+      4
+    ],
+    "strategy": "S3@force",
+    "strategy_id": "S3",
+    "harness": "opencode",
+    "model": "qwen3.8-27b-fp8-vllm",
+    "repeat": 0,
+    "host": "pkgpu2",
+    "arch": "x86_64",
+    "started": 1796002432.1646698,
+    "sandbox": {
+      "mode": "host-none",
+      "network": "open",
+      "files": "open",
+      "level": "off",
+      "allow": [
+        "localhost:8001"
+      ],
+      "gold": "hidden (landlock): dataset, parbench checkout, other workspaces"
+    }
+  },
+  "valid": true,
+  "correctness": {
+    "primary": "final",
+    "by_final": {
+      "final": {
+        "task_pass_rate": 0.5,
+        "bundle_success": false,
+        "passed": [
+          1
+        ],
+        "lost_in_merge": []
+      }
+    },
+    "own_pass": {
+      "1": true,
+      "4": false
+    }
+  },
+  "cost": {
+    "usage": {
+      "input": 4073446,
+      "cached_input": 3763200,
+      "cache_write": 0,
+      "output": 82774,
+      "reasoning": 54268,
+      "cost_reported": null,
+      "calls": 100
+    },
+    "token_source": "proxy",
+    "usage_harness": {
+      "input": 1972866,
+      "cached_input": 1803200,
+      "cache_write": 0,
+      "output": 34725,
+      "reasoning": 23565,
+      "cost_reported": 0.0,
+      "calls": 40
+    },
+    "usage_proxy": {
+      "input": 4073446,
+      "cached_input": 3763200,
+      "cache_write": 0,
+      "output": 82774,
+      "reasoning": 54268,
+      "cost_reported": null,
+      "calls": 100
+    },
+    "usage_failed_attempts": {
+      "input": 0,
+      "cached_input": 0,
+      "cache_write": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cost_reported": null,
+      "calls": 0
+    },
+    "cost_usd": 0.43217679999999997,
+    "cost_reported_usd": null,
+    "cost_list_usd": 0.43217679999999997,
+    "cost_per_solved_task": 0.43217679999999997,
+    "coordination_tokens": 0,
+    "coordination_overhead": 0.0,
+    "wasted_tokens": 0,
+    "repeated_reads": []
+  },
+  "time": {
+    "wall_clock_s": 4157.147207736969,
+    "agents_wall_s": 4157.147207736969,
+    "merge_s": 0.0,
+    "strategy_span_s": 4157.827718734741,
+    "agent_busy_s": 4157.096757650375,
+    "effective_parallelism": 0.9999878642530388,
+    "container_setup_s": 0.5433590412139893,
+    "grading_s": 2.2476282119750977,
+    "nudges": 0,
+    "timeouts": 0
+  },
+  "merge": null,
+  "s3": null,
+  "agents": [
+    {
+      "agent_id": "solo",
+      "role": "solo",
+      "harness": "opencode",
+      "model": "qwen3.8-27b-fp8-vllm",
+      "feature_ids": [
+        1,
+        4
+      ],
+      "started": 1796002433.3300307,
+      "ended": 1796006590.4772384,
+      "busy_s": 4157.096757650375,
+      "usage": {
+        "input": 1972866,
+        "cached_input": 1803200,
+        "cache_write": 0,
+        "output": 34725,
+        "reasoning": 23565,
+        "cost_reported": 0.0,
+        "calls": 40
+      },
+      "usage_subagents": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_failed_attempts": {
+        "input": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 0
+      },
+      "usage_proxy": {
+        "input": 4073446,
+        "cached_input": 3763200,
+        "cache_write": 0,
+        "output": 82774,
+        "reasoning": 54268,
+        "cost_reported": null,
+        "calls": 100
+      },
+      "meter": {
+        "requests": 100,
+        "requests_failed": 0,
+        "requests_usage_missing": 0,
+        "by_kind": {
+          "chat": 100
+        }
+      },
+      "token_source": "proxy",
+      "cost_list": 0.43217679999999997,
+      "nudges": 0,
+      "infra_retries": 0,
+      "infra_wait_s": 0.0,
+      "infra_failed": false,
+      "context_exceeded": false,
+      "accounts": [],
+      "timed_out": false,
+      "returncode": 0,
+      "tool_calls": {
+        "shell": 27,
+        "read": 12,
+        "other": 1,
+        "edit": 3,
+        "subagent": 2
+      },
+      "files_read": [
+        "src/click/core.py",
+        "src/click/globals.py",
+        "src/click/shell_completion.py",
+        "src/click/types.py"
+      ],
+      "files_edited": [
+        "/scratch/manas_ase/tmp/parbench-host-lmhguaa7/tmp/opencode/verify_task2.py"
+      ],
+      "subagent_calls": 2,
+      "patch_lines": 134,
+      "patch_files": [
+        "src/click/core.py",
+        "src/click/shell_completion.py"
+      ],
+      "attempts": [
+        {
+          "index": 0,
+          "started": 1796002433.331746,
+          "ended": 1796006590.4285038,
+          "returncode": 0,
+          "timed_out": false,
+          "usage": {
+            "input": 1972866,
+            "cached_input": 1803200,
+            "cache_write": 0,
+            "output": 34725,
+            "reasoning": 23565,
+            "cost_reported": 0.0,
+            "calls": 40
+          },
+          "num_turns": 40,
+          "session_id": "ses_dd5e9b17fffeYpA6Syn7dPma7g",
+          "nudge_reason": null,
+          "final_text_tail": "imeout: float | None = None` (last param): `None` = no timeout; must be a positive number \u2014 `0`, negative, NaN, non-numeric, and booleans raise `ValueError` naming the value. Stored on `self.cleanup_timeout` and inherited from the parent context when unset (so sub-contexts, including all shell-completion sub-contexts, respect it).\n- `Context.close()`: with a timeout set, teardown runs in a daemon thread with `join(timeout)`; on timeout it logs a WARNING (\"timed out after N seconds\u2026 still running in the background\") and degrades gracefully without raising; if teardown finishes in time, callback exceptions still propagate. The default (`None`) path is byte-for-byte the old synchronous behavior (no threads). `logging` is imported lazily inside `close()` because `tests/test_imports.py`'s allowlist permits `threading` but not `logging`.\n- `shell_complete` docstring documents that `ctx_args` may include `cleanup_timeout`.\n- Verified: 26 independent checks (validation matrix, inheritance, 10s-sleep callback bounded to ~0.2s with warning, exception re-raise, no-thread default path, `make_context`/`context_settings` forwarding, end-to-end completion with `cleanup_timeout=0.5` + `File` option, reuse after timeout).\n\n**Combined verification**: full suite `614 passed, 21 skipped, 1 xfailed` \u2014 identical to the pre-change baseline; leak repro and chained-group repro both clean under warnings-as-errors; only `src/click/core.py` and `src/click/shell_completion.py` modified, no tests touched.",
+          "error": null,
+          "proxy_usage": {
+            "input": 4073446,
+            "cached_input": 3763200,
+            "cache_write": 0,
+            "output": 82774,
+            "reasoning": 54268,
+            "cost_reported": null,
+            "calls": 100
+          }
+        }
+      ],
+      "error": null
+    }
+  ],
+  "grades": {
+    "own_solo": {
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 68,
+        "tests_failed": 0,
+        "duration_s": 0.7552909851074219,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s3v3_fp8/S3_force__opencode__qwen3.8-27b-fp8-vllm__pallets_click_task_task2800_k2_f1-f4__r0/grading/own_solo.f1.log"
+      },
+      "4": {
+        "fid": 4,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 76,
+        "tests_failed": 1,
+        "duration_s": 2.160937547683716,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s3v3_fp8/S3_force__opencode__qwen3.8-27b-fp8-vllm__pallets_click_task_task2800_k2_f1-f4__r0/grading/own_solo.f4.log"
+      }
+    },
+    "final": {
+      "1": {
+        "fid": 1,
+        "passed": true,
+        "exit_code": 0,
+        "tests_passed": 68,
+        "tests_failed": 0,
+        "duration_s": 0.7552909851074219,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s3v3_fp8/S3_force__opencode__qwen3.8-27b-fp8-vllm__pallets_click_task_task2800_k2_f1-f4__r0/grading/own_solo.f1.log"
+      },
+      "4": {
+        "fid": 4,
+        "passed": false,
+        "exit_code": 1,
+        "tests_passed": 76,
+        "tests_failed": 1,
+        "duration_s": 2.160937547683716,
+        "log": "/scratch/manas_ase/autose-project/results/qwen27b_s3v3_fp8/S3_force__opencode__qwen3.8-27b-fp8-vllm__pallets_click_task_task2800_k2_f1-f4__r0/grading/own_solo.f4.log"
+      }
+    }
+  }
+}

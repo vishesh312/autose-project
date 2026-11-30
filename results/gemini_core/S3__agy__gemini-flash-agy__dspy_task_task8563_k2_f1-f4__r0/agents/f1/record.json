@@ -1,0 +1,89 @@
+{
+  "agent_id": "f1",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    1
+  ],
+  "started": 1796001519.866417,
+  "ended": 1796001821.096779,
+  "busy_s": 301.12174105644226,
+  "usage": {
+    "input": 2013182,
+    "cached_input": 1847808,
+    "cache_write": 0,
+    "output": 8137,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 62
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    1
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 41,
+    "read": 16,
+    "other": 1,
+    "edit": 3
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796001519.86672,
+      "ended": 1796001820.988461,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 2013182,
+        "cached_input": 1847808,
+        "cache_write": 0,
+        "output": 8137,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 62
+      },
+      "num_turns": 1,
+      "session_id": "b4a14bf5-b487-4083-b725-347278d2198e",
+      "nudge_reason": null,
+      "final_text_tail": "Flexible parsing has been added for `dspy.ToolCalls` to handle alternative LM output formats.\n\n### Summary of Changes\n- Added `@pydantic.model_validator(mode=\"before\")` with `validate_input(cls, data)` to `ToolCalls` in [dspy/adapters/types/tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-aqm8w1wd/repo/dspy/adapters/types/tool.py#L266-L289):\n  - **Single object normalization**: If data is a dict containing `name` and `args` (without `tool_calls`), wraps it into `{\"tool_calls\": [data]}`.\n  - **Bare list normalization**: If data is a list of dicts with `name` and `args`, wraps it into `{\"tool_calls\": data}`.\n  - **Existing format preserved**: If `tool_calls` is already present in a dict, returns it as-is.\n  - **String parsing**: JSON strings are parsed and normalized accordingly; unparseable strings are returned unchanged.\n- Added comprehensive unit tests in [tests/adapters/test_tool.py](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-aqm8w1wd/repo/tests/adapters/test_tool.py#L461-L519) covering all normalization cases and string variants.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}
