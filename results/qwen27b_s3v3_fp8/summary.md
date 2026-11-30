@@ -1,6 +1,7 @@
 | strategy | harness | model | k | n | task pass (95% CI) | bundle succ | retention | conflict | $/solved | tokens (med) | wall s (med) | parallelism | nudges |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S3@assisted | opencode | qwen3.8-27b-fp8-vllm | 2 | 1 | 0.50 (0.09-0.91) | 0.00 |  |  | 0.249 | 2,421,741 | 1640 | 1.00 | 0 |
 | S3@force | opencode | qwen3.8-27b-fp8-vllm | 2 | 1 | 0.50 (0.09-0.91) | 0.00 |  |  | 0.432 | 4,156,220 | 4157 | 1.00 | 0 |
 | S3@lead | opencode | qwen3.8-27b-fp8-vllm | 2 | 1 | 0.50 (0.09-0.91) | 0.00 |  |  | 0.523 | 5,109,773 | 2865 | 1.00 | 0 |
 
-Token source (docs/metrics_tokens.md): proxy 2 runs
+Token source (docs/metrics_tokens.md): proxy 3 runs
