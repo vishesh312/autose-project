@@ -1,0 +1,7 @@
+
+
+Both tasks modify only `src/jinja2/loaders.py`, and they overlap heavily: f6 adds a `path_transform` param to every loader's `__init__` and applies it in each `get_source` (loaders.py:191, :326, :407, :450, :493, :544), while f10 rewrites `BaseLoader` (loaders.py:41) with alias storage and resolution in `get_source`, which every subclass's `get_source` must interact with. The two features are competing "rewrite the name before resolution" hooks with an ordering interaction (alias vs transform), so merging them from parallel branches would conflict in the same methods. They belong on one branch, done sequentially.
+
+```json
+{"groups": [["f6", "f10"]]}
+```
