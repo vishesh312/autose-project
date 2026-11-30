@@ -1,0 +1,332 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..18318dc 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -70,6 +70,18 @@ class BaseLoader:
+     #:
+     #: .. versionadded:: 2.4
+     has_source_access = True
++    path_transform: t.Optional[t.Callable[[str], str]] = None
++
++    def __init__(
++        self,
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        self.path_transform = path_transform
++
++    def _transform_path(self, template: str) -> str:
++        if self.path_transform is not None:
++            return self.path_transform(template)
++        return template
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+@@ -180,7 +192,9 @@ class FileSystemLoader(BaseLoader):
+         searchpath: t.Union[str, os.PathLike, t.Sequence[t.Union[str, os.PathLike]]],
+         encoding: str = "utf-8",
+         followlinks: bool = False,
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         if not isinstance(searchpath, abc.Iterable) or isinstance(searchpath, str):
+             searchpath = [searchpath]
+ 
+@@ -191,7 +205,12 @@ class FileSystemLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
+-        pieces = split_template_path(template)
++        transformed = self._transform_path(template)
++        try:
++            pieces = split_template_path(transformed)
++        except TemplateNotFound:
++            raise TemplateNotFound(template) from None
++
+         for searchpath in self.searchpath:
+             filename = os.path.join(searchpath, *pieces)
+             f = open_if_exists(filename)
+@@ -269,7 +288,9 @@ class PackageLoader(BaseLoader):
+         package_name: str,
+         package_path: "str" = "templates",
+         encoding: str = "utf-8",
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         package_path = os.path.normpath(package_path).rstrip(os.path.sep)
+ 
+         # normpath preserves ".", which isn't valid in zip paths.
+@@ -326,7 +347,13 @@ class PackageLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
+-        p = os.path.join(self._template_root, *split_template_path(template))
++        transformed = self._transform_path(template)
++        try:
++            pieces = split_template_path(transformed)
++        except TemplateNotFound:
++            raise TemplateNotFound(template) from None
++
++        p = os.path.join(self._template_root, *pieces)
+         up_to_date: t.Optional[t.Callable[[], bool]]
+ 
+         if self._archive is None:
+@@ -401,15 +428,21 @@ class DictLoader(BaseLoader):
+     Because auto reloading is rarely useful this is disabled per default.
+     """
+ 
+-    def __init__(self, mapping: t.Mapping[str, str]) -> None:
++    def __init__(
++        self,
++        mapping: t.Mapping[str, str],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.mapping = mapping
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, None, t.Callable[[], bool]]:
+-        if template in self.mapping:
+-            source = self.mapping[template]
+-            return source, None, lambda: source == self.mapping.get(template)
++        transformed = self._transform_path(template)
++        if transformed in self.mapping:
++            source = self.mapping[transformed]
++            return source, None, lambda: source == self.mapping.get(transformed)
+         raise TemplateNotFound(template)
+ 
+     def list_templates(self) -> t.List[str]:
+@@ -444,13 +477,16 @@ class FunctionLoader(BaseLoader):
+                 ]
+             ],
+         ],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.load_func = load_func
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
+-        rv = self.load_func(template)
++        transformed = self._transform_path(template)
++        rv = self.load_func(transformed)
+ 
+         if rv is None:
+             raise TemplateNotFound(template)
+@@ -477,14 +513,19 @@ class PrefixLoader(BaseLoader):
+     """
+ 
+     def __init__(
+-        self, mapping: t.Mapping[str, BaseLoader], delimiter: str = "/"
++        self,
++        mapping: t.Mapping[str, BaseLoader],
++        delimiter: str = "/",
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
+     ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.mapping = mapping
+         self.delimiter = delimiter
+ 
+     def get_loader(self, template: str) -> t.Tuple[BaseLoader, str]:
++        transformed = self._transform_path(template)
+         try:
+-            prefix, name = template.split(self.delimiter, 1)
++            prefix, name = transformed.split(self.delimiter, 1)
+             loader = self.mapping[prefix]
+         except (ValueError, KeyError) as e:
+             raise TemplateNotFound(template) from e
+@@ -538,15 +579,21 @@ class ChoiceLoader(BaseLoader):
+     from a different location.
+     """
+ 
+-    def __init__(self, loaders: t.Sequence[BaseLoader]) -> None:
++    def __init__(
++        self,
++        loaders: t.Sequence[BaseLoader],
++        path_transform: t.Optional[t.Callable[[str], str]] = None,
++    ) -> None:
++        super().__init__(path_transform=path_transform)
+         self.loaders = loaders
+ 
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, t.Optional[str], t.Optional[t.Callable[[], bool]]]:
++        transformed = self._transform_path(template)
+         for loader in self.loaders:
+             try:
+-                return loader.get_source(environment, template)
++                return loader.get_source(environment, transformed)
+             except TemplateNotFound:
+                 pass
+         raise TemplateNotFound(template)
+@@ -558,9 +605,10 @@ class ChoiceLoader(BaseLoader):
+         name: str,
+         globals: t.Optional[t.MutableMapping[str, t.Any]] = None,
+     ) -> "Template":
++        transformed = self._transform_path(name)
+         for loader in self.loaders:
+             try:
+-                return loader.load(environment, name, globals)
++                return loader.load(environment, transformed, globals)
+             except TemplateNotFound:
+                 pass
+         raise TemplateNotFound(name)
+diff --git a/tests/test_loader.py b/tests/test_loader.py
+index b300c8f..d902491 100644
+--- a/tests/test_loader.py
++++ b/tests/test_loader.py
+@@ -401,3 +401,153 @@ def test_pep_451_import_hook():
+         assert "test.html" in package_loader.list_templates()
+     finally:
+         sys.meta_path[:] = before
++
++
++class TestPathTransform:
++    def test_filesystem_loader_transform(self):
++        def alias_transform(template):
++            aliases = {"home": "test.html", "sub/home": "foo/test.html"}
++            return aliases.get(template, template)
++
++        searchpath = (Path(__file__) / ".." / "res" / "templates").resolve()
++        loader = loaders.FileSystemLoader(searchpath, path_transform=alias_transform)
++        env = Environment(loader=loader)
++
++        tmpl = env.get_template("home")
++        assert tmpl.render().strip() == "BAR"
++
++        tmpl = env.get_template("sub/home")
++        assert tmpl.render().strip() == "FOO"
++
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("missing")
++        assert exc_info.value.name == "missing"
++
++    def test_dict_loader_transform(self):
++        def normalize_path(template):
++            return template.replace("\\", "/").lstrip("/")
++
++        mapping = {"a/b.html": "AB", "index.html": "INDEX"}
++        loader = loaders.DictLoader(mapping, path_transform=normalize_path)
++        env = Environment(loader=loader)
++
++        assert env.get_template("/a/b.html").render() == "AB"
++        assert env.get_template(r"\index.html").render() == "INDEX"
++        assert env.get_template("a/b.html").render() == "AB"
++
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("/missing.html")
++        assert exc_info.value.name == "/missing.html"
++
++    def test_function_loader_transform(self):
++        def load_func(name):
++            if name == "actual.html":
++                return "CONTENT"
++            return None
++
++        def transform(name):
++            if name == "logical":
++                return "actual.html"
++            return name
++
++        loader = loaders.FunctionLoader(load_func, path_transform=transform)
++        env = Environment(loader=loader)
++
++        assert env.get_template("logical").render() == "CONTENT"
++
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("other")
++        assert exc_info.value.name == "other"
++
++    def test_package_loader_transform(self, monkeypatch):
++        monkeypatch.syspath_prepend(Path(__file__).parent)
++
++        def transform(template):
++            if template == "main":
++                return "test.html"
++            return template
++
++        loader = loaders.PackageLoader("res", path_transform=transform)
++        env = Environment(loader=loader)
++
++        assert env.get_template("main").render().strip() == "BAR"
++
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("not_found")
++        assert exc_info.value.name == "not_found"
++
++    def test_prefix_loader_transform(self):
++        child_loader = loaders.DictLoader({"sub.html": "SUB CONTENT"})
++        # PrefixLoader transforms top-level before prefix lookup
++        def transform(template):
++            if template.startswith("app/"):
++                return "prefix/" + template[4:]
++            return template
++
++        loader = loaders.PrefixLoader({"prefix": child_loader}, path_transform=transform)
++        env = Environment(loader=loader)
++
++        assert env.get_template("app/sub.html").render() == "SUB CONTENT"
++
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("app/missing.html")
++        assert exc_info.value.name == "app/missing.html"
++
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("unknown/sub.html")
++        assert exc_info.value.name == "unknown/sub.html"
++
++    def test_choice_loader_transform(self):
++        l1 = loaders.DictLoader({"first.html": "FIRST"})
++        l2 = loaders.DictLoader({"second.html": "SECOND"})
++
++        def transform(template):
++            if template == "alias1":
++                return "first.html"
++            if template == "alias2":
++                return "second.html"
++            return template
++
++        loader = loaders.ChoiceLoader([l1, l2], path_transform=transform)
++        env = Environment(loader=loader)
++
++        assert env.get_template("alias1").render() == "FIRST"
++        assert env.get_template("alias2").render() == "SECOND"
++
++        with pytest.raises(TemplateNotFound) as exc_info:
++            env.get_template("alias3")
++        assert exc_info.value.name == "alias3"
++
++    def test_empty_string_handling(self):
++        def empty_to_default(template):
++            if template == "":
++                return "default.html"
++            return template
++
++        loader = loaders.DictLoader({"default.html": "DEFAULT"}, path_transform=empty_to_default)
++        env = Environment(loader=loader)
++        assert env.get_template("").render() == "DEFAULT"
++
++    def test_exception_propagation(self):
++        def broken_transform(template):
++            raise CustomTransformError("boom")
++
++        class CustomTransformError(Exception):
++            pass
++
++        loader = loaders.DictLoader({"a": "A"}, path_transform=broken_transform)
++        env = Environment(loader=loader)
++
++        with pytest.raises(CustomTransformError):
++            env.get_template("a")
++
++    def test_none_or_omitted_transform(self):
++        l1 = loaders.DictLoader({"a": "A"}, path_transform=None)
++        env1 = Environment(loader=l1)
++        assert env1.get_template("a").render() == "A"
++
++        l2 = loaders.DictLoader({"a": "A"})
++        assert l2.path_transform is None
++        env2 = Environment(loader=l2)
++        assert env2.get_template("a").render() == "A"
++

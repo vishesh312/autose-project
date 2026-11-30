@@ -1,0 +1,179 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..56a3d2e 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -440,6 +440,8 @@ class InternationalizationExtension(Extension):
+             if name not in variables:
+                 variables[name] = nodes.Name(name, "load")
+ 
++        self._validate_trans_variables(variables, parser, lineno)
++
+         if not have_plural:
+             plural_expr = None
+         elif plural_expr is None:
+@@ -466,6 +468,54 @@ class InternationalizationExtension(Extension):
+         else:
+             return node
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate variables used in a translation block."""
++        reserved_names = {"gettext", "ngettext", "pgettext", "npgettext", "_"}
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r}: variable names must be valid Python identifiers.",
++                    lineno,
++                )
++            if name in reserved_names:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation function names.",
++                    lineno,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate an individual expression used in a translation block."""
++        if isinstance(expr, (nodes.TemplateData, nodes.Output)):
++            parser.fail(
++                f"Expression for variable {name!r} cannot contain template data or output nodes in translation contexts.",
++                lineno,
++            )
++        if isinstance(expr, (nodes.Const, nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test)):
++            return
++        if isinstance(expr, nodes.Call):
++            if isinstance(expr.node, nodes.Name):
++                return
++            parser.fail(
++                f"Expression for variable {name!r} has invalid function call; only simple function calls are allowed in translation contexts.",
++                lineno,
++            )
++        parser.fail(
++            f"Expression for variable {name!r} ({type(expr).__name__}) cannot be used in translation contexts.",
++            lineno,
++        )
++
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 
+diff --git a/tests/test_ext.py b/tests/test_ext.py
+index b54e905..f552eba 100644
+--- a/tests/test_ext.py
++++ b/tests/test_ext.py
+@@ -8,6 +8,7 @@ from jinja2 import Environment
+ from jinja2 import nodes
+ from jinja2 import pass_context
+ from jinja2.exceptions import TemplateAssertionError
++from jinja2.exceptions import TemplateSyntaxError
+ from jinja2.ext import Extension
+ from jinja2.lexer import count_newlines
+ from jinja2.lexer import Token
+@@ -465,6 +466,98 @@ class TestInternationalization:
+             (3, "npgettext", ("babel", "%(users)s user", "%(users)s users", None), []),
+         ]
+ 
++    def test_trans_variable_validation_reserved_names(self):
++        for name in ("gettext", "ngettext", "pgettext", "npgettext", "_"):
++            with pytest.raises(
++                TemplateSyntaxError,
++                match=r"Variable name .* conflicts with translation function names",
++            ):
++                i18n_env.from_string(f"{{% trans {name}=1 %}}hello{{% endtrans %}}")
++
++            with pytest.raises(
++                TemplateSyntaxError,
++                match=r"Variable name .* conflicts with translation function names",
++            ):
++                i18n_env.from_string(f"{{% trans %}}{{{{ {name} }}}}{{% endtrans %}}")
++
++    def test_trans_variable_validation_invalid_identifier(self):
++        ext = i18n_env.extensions["jinja2.ext.InternationalizationExtension"]
++        from jinja2.parser import Parser
++
++        p = Parser(i18n_env, "")
++        with pytest.raises(
++            TemplateSyntaxError,
++            match=r"Invalid variable name .* Python identifiers",
++        ):
++            ext._validate_trans_variables({"not-an-id": nodes.Const(1)}, p, 1)
++
++    def test_trans_expression_validation_types(self):
++        ext = i18n_env.extensions["jinja2.ext.InternationalizationExtension"]
++        from jinja2.parser import Parser
++
++        p = Parser(i18n_env, "")
++
++        # Valid expression types
++        ext._validate_trans_variables(
++            {
++                "a": nodes.Const("test"),
++                "b": nodes.Const(42),
++                "c": nodes.Const(True),
++                "d": nodes.Name("my_var", "load"),
++                "e": nodes.Call(nodes.Name("func", "load"), [], [], None, None),
++                "f": nodes.Getattr(nodes.Name("obj", "load"), "attr", "load"),
++                "g": nodes.Filter(nodes.Name("val", "load"), "lower", [], [], None, None),
++                "h": nodes.Test(nodes.Name("val", "load"), "defined", [], [], None, None),
++            },
++            p,
++            1,
++        )
++
++        # TemplateData node
++        with pytest.raises(
++            TemplateSyntaxError,
++            match=r"template data.*translation contexts",
++        ):
++            ext._validate_trans_variables({"td": nodes.TemplateData("data")}, p, 1)
++
++        # Output node
++        with pytest.raises(
++            TemplateSyntaxError,
++            match=r"template data.*translation contexts",
++        ):
++            ext._validate_trans_variables({"out": nodes.Output([])}, p, 1)
++
++        # Complex / non-simple function calls
++        with pytest.raises(
++            TemplateSyntaxError,
++            match=r"translation contexts",
++        ):
++            i18n_env.from_string("{% trans x=1, fn=obj.method() %}hello{% endtrans %}")
++
++        # Incompatible expression types (e.g., List)
++        with pytest.raises(
++            TemplateSyntaxError,
++            match=r"translation contexts",
++        ):
++            i18n_env.from_string("{% trans items=[1, 2] %}hello{% endtrans %}")
++
++    def test_trans_variable_validation_with_pluralize_and_trimmed(self):
++        # Validation works with pluralize and trimmed
++        tmpl = i18n_env.from_string(
++            "{% trans trimmed count=user_count %}One user{% pluralize %}{{ count }} users{% endtrans %}"
++        )
++        assert tmpl.render(user_count=2, LANGUAGE="de") == "2 users"
++
++        # Invalid reserved name in pluralize
++        with pytest.raises(
++            TemplateSyntaxError,
++            match=r"Variable name .* conflicts with translation function names",
++        ):
++            i18n_env.from_string(
++                "{% trans trimmed gettext=1 %}One{% pluralize %}{{ gettext }}s{% endtrans %}"
++            )
++
++
+ 
+ class TestScope:
+     def test_basic_scope_behavior(self):

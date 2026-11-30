@@ -1,0 +1,94 @@
+diff --git a/src/jinja2/loaders.py b/src/jinja2/loaders.py
+index d7d9bd0..7b304e0 100644
+--- a/src/jinja2/loaders.py
++++ b/src/jinja2/loaders.py
+@@ -191,6 +191,7 @@ class FileSystemLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Callable[[], bool]]:
++        template = os.path.normpath(template)
+         pieces = split_template_path(template)
+         for searchpath in self.searchpath:
+             filename = os.path.join(searchpath, *pieces)
+@@ -326,6 +327,7 @@ class PackageLoader(BaseLoader):
+     def get_source(
+         self, environment: "Environment", template: str
+     ) -> t.Tuple[str, str, t.Optional[t.Callable[[], bool]]]:
++        template = os.path.normpath(template)
+         p = os.path.join(self._template_root, *split_template_path(template))
+         up_to_date: t.Optional[t.Callable[[], bool]]
+ 
+diff --git a/tests/test_loader.py b/tests/test_loader.py
+index b300c8f..07ee2ec 100644
+--- a/tests/test_loader.py
++++ b/tests/test_loader.py
+@@ -32,6 +32,34 @@ class TestLoaders:
+         assert tmpl.render().strip() == "BAR"
+         pytest.raises(TemplateNotFound, env.get_template, "missing.html")
+ 
++    @pytest.mark.parametrize(
++        "name",
++        [
++            "foo//test.html",
++            "./foo/test.html",
++            "foo/./test.html",
++            "foo///test.html",
++            "foo/../foo/test.html",
++        ],
++    )
++    def test_package_loader_normalized_paths(self, package_loader, name):
++        env = Environment(loader=package_loader)
++        tmpl = env.get_template(name)
++        assert tmpl.render().strip() == "FOO"
++
++    @pytest.mark.parametrize(
++        "name",
++        [
++            "../test.html",
++            "foo/../../test.html",
++            "../../test.html",
++        ],
++    )
++    def test_package_loader_traversal_fails(self, package_loader, name):
++        env = Environment(loader=package_loader)
++        with pytest.raises(TemplateNotFound):
++            env.get_template(name)
++
+     def test_filesystem_loader_overlapping_names(self, filesystem_loader):
+         t2_dir = Path(filesystem_loader.searchpath[0]) / ".." / "templates2"
+         # Make "foo" show up before "foo/test.html".
+@@ -41,6 +69,34 @@ class TestLoaders:
+         # This would raise NotADirectoryError if "t2/foo" wasn't skipped.
+         e.get_template("foo/test.html")
+ 
++    @pytest.mark.parametrize(
++        "name",
++        [
++            "foo//test.html",
++            "./foo/test.html",
++            "foo/./test.html",
++            "foo///test.html",
++            "foo/../foo/test.html",
++        ],
++    )
++    def test_filesystem_loader_normalized_paths(self, filesystem_loader, name):
++        env = Environment(loader=filesystem_loader)
++        tmpl = env.get_template(name)
++        assert tmpl.render().strip() == "FOO"
++
++    @pytest.mark.parametrize(
++        "name",
++        [
++            "../test.html",
++            "foo/../../test.html",
++            "../../test.html",
++        ],
++    )
++    def test_filesystem_loader_traversal_fails(self, filesystem_loader, name):
++        env = Environment(loader=filesystem_loader)
++        with pytest.raises(TemplateNotFound):
++            env.get_template(name)
++
+     def test_choice_loader(self, choice_loader):
+         env = Environment(loader=choice_loader)
+         tmpl = env.get_template("justdict.html")
