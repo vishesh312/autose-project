@@ -1,0 +1,1 @@
+agy --output-format stream-json --sandbox --mode accept-edits --settings '{"permissions": {"allow": ["command(*)"]}}' --agent parbench-clean --model gemini-3.8-flash-low --print-timeout 72m --conversation f89813c9-b6d7-4cd5-a19e-a583f4e6fd1a -p "$(cat /var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-nf1m_3be/work/f2.prompt1.md)"

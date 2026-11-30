@@ -1,0 +1,88 @@
+{
+  "agent_id": "f1",
+  "role": "worker",
+  "harness": "agy",
+  "model": "gemini-flash-agy",
+  "feature_ids": [
+    1
+  ],
+  "started": 1796019795.947283,
+  "ended": 1796020593.883112,
+  "busy_s": 797.8778722286224,
+  "usage": {
+    "input": 12052436,
+    "cached_input": 11548553,
+    "cache_write": 0,
+    "output": 20735,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 188
+  },
+  "usage_subagents": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_failed_attempts": {
+    "input": 0,
+    "cached_input": 0,
+    "cache_write": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cost_reported": null,
+    "calls": 0
+  },
+  "usage_proxy": null,
+  "meter": null,
+  "token_source": "harness",
+  "cost_list": null,
+  "nudges": 0,
+  "infra_retries": 0,
+  "infra_wait_s": 0.0,
+  "infra_failed": false,
+  "context_exceeded": false,
+  "accounts": [
+    6
+  ],
+  "timed_out": false,
+  "returncode": 0,
+  "tool_calls": {
+    "shell": 162,
+    "read": 21,
+    "edit": 4
+  },
+  "files_read": [],
+  "files_edited": [],
+  "subagent_calls": 0,
+  "patch_lines": 0,
+  "patch_files": [],
+  "attempts": [
+    {
+      "index": 0,
+      "started": 1796019795.947857,
+      "ended": 1796020593.8257291,
+      "returncode": 0,
+      "timed_out": false,
+      "usage": {
+        "input": 12052436,
+        "cached_input": 11548553,
+        "cache_write": 0,
+        "output": 20735,
+        "reasoning": 0,
+        "cost_reported": null,
+        "calls": 188
+      },
+      "num_turns": 1,
+      "session_id": "41fa610b-de22-45ab-adb2-56201180c7d6",
+      "nudge_reason": null,
+      "final_text_tail": "I have resolved the resource leak issue in shell completion by properly managing context lifecycles.\n\n### Summary of Changes\n\n1. **Context Management in Shell Completion (`src/click/shell_completion.py`)**:\n   - In [_resolve_context](file:///private/var/folders/3q/2m8v425s7p39t7qxjp0kcdw80000gn/T/parbench-host-0r7gqswu/repo/src/click/shell_completion.py#L532-L591), wrapped the main context creation with `with cli.make_context(...) as ctx:`.\n   - Wrapped sub-context creation for non-chained groups with `with cmd.make_context(...) as sub_ctx:`.\n   - Wrapped sub-context creation for chained groups with `with cmd.make_context(...) as sub_sub_ctx:`.\n   This ensures that all file handles and resources managed by contexts are properly closed via the context manager protocol (`__exit__`), preventing `ResourceWarning` leaks during completion.\n\n2. **Tests (`tests/test_shell_completion.py`)**:\n   - Added unit tests `test_file_resource_cleanup` and `test_chained_file_resource_cleanup` verifying that non-lazy file options in command groups and chained groups are properly closed without triggering `ResourceWarning` during shell completion.\n",
+      "error": null,
+      "proxy_usage": null
+    }
+  ],
+  "error": null
+}
