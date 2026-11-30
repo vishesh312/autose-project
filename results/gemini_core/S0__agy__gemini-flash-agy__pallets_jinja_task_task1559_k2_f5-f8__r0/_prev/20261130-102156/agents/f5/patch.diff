@@ -1,0 +1,99 @@
+diff --git a/src/jinja2/ext.py b/src/jinja2/ext.py
+index d21b83a..592eac9 100644
+--- a/src/jinja2/ext.py
++++ b/src/jinja2/ext.py
+@@ -362,6 +362,7 @@ class InternationalizationExtension(Extension):
+         plural_expr: t.Optional[nodes.Expr] = None
+         plural_expr_assignment: t.Optional[nodes.Assign] = None
+         variables: t.Dict[str, nodes.Expr] = {}
++        raw_variables: t.Dict[str, nodes.Expr] = {}
+         trimmed = None
+         while parser.stream.current.type != "block_end":
+             if variables:
+@@ -389,6 +390,8 @@ class InternationalizationExtension(Extension):
+             else:
+                 variables[token.value] = var = nodes.Name(token.value, "load")
+ 
++            raw_variables[token.value] = var
++
+             if plural_expr is None:
+                 if isinstance(var, nodes.Call):
+                     plural_expr = nodes.Name("_trans", "load")
+@@ -439,6 +442,10 @@ class InternationalizationExtension(Extension):
+         for name in referenced:
+             if name not in variables:
+                 variables[name] = nodes.Name(name, "load")
++            if name not in raw_variables:
++                raw_variables[name] = variables[name]
++
++        self._validate_trans_variables(raw_variables, parser, lineno)
+ 
+         if not have_plural:
+             plural_expr = None
+@@ -466,6 +473,66 @@ class InternationalizationExtension(Extension):
+         else:
+             return node
+ 
++    def _validate_trans_variables(
++        self,
++        variables: t.Dict[str, nodes.Expr],
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate all variables in a translation block."""
++        reserved_names = {"gettext", "ngettext", "pgettext", "npgettext", "_"}
++        for name, expr in variables.items():
++            if not name.isidentifier():
++                parser.fail(
++                    f"Invalid variable name {name!r}: variable names must be valid Python identifiers",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            if name in reserved_names:
++                parser.fail(
++                    f"Variable name {name!r} conflicts with translation function names",
++                    lineno,
++                    exc=TemplateSyntaxError,
++                )
++            self._validate_trans_expression(name, expr, parser, lineno)
++
++    def _validate_trans_expression(
++        self,
++        name: str,
++        expr: nodes.Expr,
++        parser: "Parser",
++        lineno: int,
++    ) -> None:
++        """Validate an individual expression used in a translation block."""
++        expr_lineno = getattr(expr, "lineno", None) or lineno
++        if isinstance(expr, nodes.TemplateData):
++            parser.fail(
++                f"Variable {name!r} uses template data which is not supported in translation contexts",
++                expr_lineno,
++                exc=TemplateSyntaxError,
++            )
++        elif isinstance(expr, nodes.Output):
++            parser.fail(
++                f"Variable {name!r} uses an output node which is not supported in translation contexts",
++                expr_lineno,
++                exc=TemplateSyntaxError,
++            )
++        elif isinstance(expr, nodes.Call):
++            if not isinstance(expr.node, nodes.Name):
++                parser.fail(
++                    f"Variable {name!r} uses a complex call expression which is not supported in translation contexts",
++                    expr_lineno,
++                    exc=TemplateSyntaxError,
++                )
++        elif isinstance(expr, (nodes.Const, nodes.Name, nodes.Getattr, nodes.Filter, nodes.Test)):
++            pass
++        else:
++            parser.fail(
++                f"Variable {name!r} uses expression type {type(expr).__name__} which cannot be used in translation contexts",
++                expr_lineno,
++                exc=TemplateSyntaxError,
++            )
++
+     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
+         return _ws_re.sub(" ", string.strip())
+ 
